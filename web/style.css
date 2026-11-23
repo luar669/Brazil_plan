@@ -30,3 +30,5 @@ a { color:var(--accent); }
   #map { flex:none; height:55%; }
   #side { width:100%; flex:1; border-left:none; border-top:1px solid var(--line); }
 }
+.links a { display:inline-block; margin:2px 0; }
+#listings ol li, #agencies li { cursor:default; }

@@ -46,6 +46,22 @@
   }
 
   let zone = null; // set of h3 ids in the open zone
+  D.buildings.features.forEach((f, i) => { f.properties._i = i; });
+  const listingsByBuilding = {};
+  for (const f of D.listings.features) {
+    const b = f.properties.building_id;
+    if (b != null) (listingsByBuilding[b] = listingsByBuilding[b] || []).push(f.properties);
+  }
+  const brl = (v) => v == null ? 'price on request' : 'R$ ' + Math.round(v).toLocaleString('pt-BR');
+  function listingLine(q) {
+    const kind = { house: 'House', land: 'Land', apartment: 'Apartment' }[q.type] || 'Property';
+    let t = kind + (q.purpose === 'rent' ? ' for rent' : ' for sale') + ', ' + brl(q.price_brl) + (q.purpose === 'rent' ? '/month' : '');
+    if (q.area_m2) t += ', ' + Math.round(q.area_m2) + ' m²';
+    if (q.max_price_brl && q.min_price_brl && q.max_price_brl !== q.min_price_brl) t += ' (seen ' + brl(q.min_price_brl) + ' to ' + brl(q.max_price_brl) + ')';
+    if (q.archived_price_brl) t += ', archived ' + (q.archived_at || '') + ' at ' + brl(q.archived_price_brl);
+    t += q.placed === 'neighbourhood' ? ', location: neighbourhood only' : '';
+    return '<a target="_blank" rel="noopener" href="' + q.url + '">' + t + '</a> <span class="muted">' + (q.agency || '') + '</span>';
+  }
   function hexStyle(f) {
     const inZone = zone && zone.has(f.properties.h3);
     return {
@@ -145,6 +161,29 @@
         .bindTooltip(f.properties.name + ' (' + f.properties.kind + ')'))).addTo(map);
     detailLayers.push(svl);
 
+    // listings, portal links and agencies
+    const hood = D.hoods.hex_to_hood[p.h3];
+    const lst = D.listings.features.filter((f) => zone.has(f.properties.h3) || (f.properties.placed === 'neighbourhood' && f.properties.hood === hood));
+    const lsl = L.layerGroup(lst.filter((f) => f.properties.placed === 'exact').map((f) =>
+      L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { radius: 7, color: '#fff', weight: 2, fillColor: f.properties.purpose === 'rent' ? '#2c7fb8' : '#1a9641', fillOpacity: 1 })
+        .bindPopup(listingLine(f.properties)))).addTo(map);
+    detailLayers.push(lsl);
+    $('list-count').textContent = '(' + lst.length + ')';
+    $('listings').innerHTML = lst.length
+      ? '<ol>' + lst.sort((a, b) => (a.properties.price_brl || 9e12) - (b.properties.price_brl || 9e12)).slice(0, 25).map((f) => '<li>' + listingLine(f.properties) + '</li>').join('') + '</ol>'
+      : '<p class="muted">No collected agency listings here yet. Run the listing collector, or use the portal links below.</p>';
+    const portalLinks = (hood && D.hoods.hoods[hood]) || D.hoods.town_links;
+    $('portals').innerHTML = (hood ? '<p class="muted">Neighbourhood: ' + hood + '</p>' : '') +
+      Object.entries(portalLinks).map(([n, u]) => '<a target="_blank" rel="noopener" href="' + u + '">' + n + '</a>').join(' &middot; ');
+    const ags = D.agencies.features.map((f) => [km(c, f.geometry.coordinates), f]).sort((a, b) => a[0] - b[0]).slice(0, 6);
+    $('agencies').innerHTML = ags.map(([d, f]) => {
+      const q = f.properties;
+      const tel = q.phone ? q.phone.replace(/[^0-9+]/g, '') : null;
+      const wa = tel ? ' &middot; <a target="_blank" rel="noopener" href="https://wa.me/' + tel.replace('+', '') + '">WhatsApp</a>' : '';
+      const web = q.website ? ' &middot; <a target="_blank" rel="noopener" href="' + (q.website.includes('//') ? q.website : 'https://' + q.website) + '">site</a>' : '';
+      return '<li style="cursor:default">' + q.name + ' <span class="muted">(' + d.toFixed(1) + ' km)</span>' + web + wa + '</li>';
+    }).join('');
+
     // panel
     const props = members.map((f) => f.properties);
     const pass = props.filter((q) => q.passes);
@@ -194,7 +233,8 @@
     $('selected').innerHTML = '<b>' + (p.candidate ? 'Candidate house' : 'Building') + '</b>' + rows([
       ['Footprint', fmt(p.area_m2) + ' m²'], ['Floors', p.floors ? fmt(p.floors) : 'unknown'],
       ['Open land in 30 m around', fmt(p.open_around * 100) + '%'], ['Hexagon score', p.zone_score ?? 'n/a'], ['Footprint source', p.source || 'n/a'],
-    ]) + '<p>' + links(c) + '</p><p class="muted">Year built, amenities and owner need the town property register or a registry certificate.</p>';
+    ]) + ((listingsByBuilding[p._i] || []).map((q) => '<p>' + listingLine(q) + '</p>').join('')) +
+      '<p>' + links(c) + '</p><p class="muted">Year built, amenities and owner need the town property register or a registry certificate.</p>';
     $('selected').classList.remove('muted');
   }
 

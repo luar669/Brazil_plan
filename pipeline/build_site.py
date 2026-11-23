@@ -1,6 +1,6 @@
 """Assemble the static website in output/site/ from web/ and the pipeline outputs.
 
-Usage: python -m pipeline.build_site [config/pilot.yaml]   (run after build_grid and build_detail)
+Usage: python -m pipeline.build_site [config/pilot.yaml]   (run after build_grid, build_detail, market and listings match)
 Open output/site/index.html in a browser (works from disk, no server needed),
 or publish output/site/ on any static host such as GitHub Pages.
 """
@@ -67,6 +67,10 @@ def main(cfg_path="config/pilot.yaml"):
     write_js("buildings", slim(OUT / "buildings.geojson"))
     write_js("openland", slim(OUT / "openland.geojson"))
     write_js("services", slim(OUT / "services.geojson"))
+    write_js("agencies", slim(OUT / "agencies.geojson"))
+    write_js("hoods", json.loads((Path("market") / "neighbourhoods.json").read_text()))
+    lst = OUT / "listings.geojson"
+    write_js("listings", slim(lst) if lst.exists() else {"type": "FeatureCollection", "features": []})
     size = sum(f.stat().st_size for f in SITE.rglob("*") if f.is_file())
     print(f"wrote {SITE}/ ({size // 1024} KB)")
 

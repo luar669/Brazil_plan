@@ -22,6 +22,9 @@ python -m pipeline.fetch        # about 1 GB of downloads, cached in data/raw/
 python -m pipeline.build_grid   # writes output/grid.geojson
 python -m pipeline.make_map     # writes output/zoning_map.html
 python -m pipeline.build_detail # writes buildings, open land and services layers
+python -m pipeline.market       # agencies, neighbourhoods and portal links (market/)
+python -m pipeline.listings collect --archive   # run from your own computer, see below
+python -m pipeline.listings match
 python -m pipeline.build_site   # writes output/site/
 ```
 
@@ -31,6 +34,19 @@ and a side panel with the zone's numbers. Click a building for its footprint, fl
 
 A candidate house is up to 2 floors, 40 to 400 m² of footprint, with at least 80% of a 30 m ring around it open.
 Change the weights in `config/pilot.yaml`, or live with the sliders on the map.
+
+## Prices and availability
+
+The detail view lists, for each zone, the properties for sale or rent found on local agency websites. It also shows
+search links to the big portals (ZAP, VivaReal, Casa Mineira, OLX, Imovelweb, Caixa auctions) for the zone's
+neighbourhood, and the nearest agencies with their website and WhatsApp.
+
+`pipeline.listings collect` reads only agency sites whose robots.txt allows it, only through their sitemaps, and
+waits at least 2 seconds between requests. It does not touch the big portals, whose terms forbid automated
+collection. Every run appends to `market/listings/history.csv`, so price changes and withdrawn listings show up over
+time. With `--archive` it also reads the oldest copy of each listing saved by the Internet Archive, to get an earlier
+price. Listings with coordinates are tied to the nearest building within 60 m. The others are placed by
+neighbourhood name.
 
 ## Data sources
 

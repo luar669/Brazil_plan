@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coastal property finder</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.heat/0.2.0/leaflet-heat.js"></script>
+</head>
+<body>
+<div id="wrap">
+  <div id="map"></div>
+  <aside id="side">
+    <div id="zoning-panel">
+      <h1 id="town-name"></h1>
+      <p class="muted">Hexagons within <span id="maxd"></span> m of the sea, coloured by score. Grey hexagons fail a hard filter. <b>Double-click a hexagon</b> to open the detail view of that zone.</p>
+      <div class="legend"><span style="background:#d7301f"></span><span style="background:#fc8d59"></span><span style="background:#fdcc8a"></span><span style="background:#a6d96a"></span><span style="background:#1a9641"></span><em class="muted">low to high score</em></div>
+      <h2>Weights</h2>
+      <div id="sliders"></div>
+      <h2>Top zones</h2>
+      <ol id="top-zones"></ol>
+    </div>
+    <div id="detail-panel" hidden>
+      <button id="back">Back to zoning map</button>
+      <h1 id="zone-title">Zone</h1>
+      <p class="muted" id="zone-sub"></p>
+      <div id="zone-metrics"></div>
+      <h2>Candidate houses <span class="muted" id="cand-count"></span></h2>
+      <p class="muted">Up to 2 floors, 40 to 400 m², at least 80% of the 30 m around open. Click one to zoom.</p>
+      <ol id="cand-list"></ol>
+      <h2>Selected</h2>
+      <div id="selected" class="muted">Click a building or hexagon.</div>
+    </div>
+    <p class="muted small" id="sources"></p>
+  </aside>
+</div>
+<script src="data/config.js"></script>
+<script src="data/grid.js"></script>
+<script src="data/coast.js"></script>
+<script src="data/buildings.js"></script>
+<script src="data/openland.js"></script>
+<script src="data/services.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

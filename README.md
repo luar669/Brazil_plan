@@ -7,7 +7,7 @@ using Brazilian open data. Pilot town: **Governador Celso Ramos**.
 
 1. Downloads open data for the pilot town (`pipeline/fetch.py`).
 2. Covers the land within 500 m of the sea with H3 hexagons (about 15,000 m² each).
-3. Applies hard filters: within 500 m of the sea, 0 to 50 m elevation, at most 50% built.
+3. Applies hard filters: within 500 m of the sea, 1 to 50 m elevation (0 m is water in the elevation model), at most 50% built.
 4. Scores each remaining hexagon 0 to 100 from weighted sub-scores (`pipeline/build_grid.py`).
 5. Writes a single-file interactive map with weight sliders (`pipeline/make_map.py`).
 6. Builds lot-level layers: building footprints with candidate houses, an open-land heatmap and named services (`pipeline/build_detail.py`).

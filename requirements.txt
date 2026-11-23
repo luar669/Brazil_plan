@@ -1,0 +1,10 @@
+geopandas>=1.0
+pyogrio
+shapely>=2.0
+h3>=4.0
+rasterio
+pyarrow
+pandas
+openpyxl
+pyyaml
+folium

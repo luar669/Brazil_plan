@@ -84,6 +84,8 @@ def main(cfg_path="config/pilot.yaml"):
     overture.extract("buildings", "building", bbox, RAW / "buildings.parquet", rel)
     overture.extract("transportation", "segment", bbox, RAW / "roads.parquet", rel)
     overture.extract("places", "place", sbbox, RAW / "places.parquet", rel)
+    if "market" in cfg:
+        overture.extract("places", "place", cfg["market"]["agencies_bbox"], RAW / "places_wide.parquet", rel)
     print("done")
 
 

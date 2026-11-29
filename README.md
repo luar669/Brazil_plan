@@ -41,7 +41,9 @@ The detail view lists, for each zone, the properties for sale or rent found on l
 search links to the big portals (ZAP, VivaReal, Casa Mineira, OLX, Imovelweb, Caixa auctions) for the zone's
 neighbourhood, and the nearest agencies with their website and WhatsApp.
 
-`pipeline.listings collect` reads only agency sites whose robots.txt allows it, only through their sitemaps, and
+`pipeline.listings collect` reads local agency sites (about 2,150 with their own website within 60 km, nearest
+first, 250 per run by default) and four listing aggregators whose robots.txt allows generic crawlers (Loft, Casa
+Mineira, Chaves na Mão, Imovelweb; see `market.aggregators` in the config). It reads only sites whose robots.txt allows it, only through their sitemaps, and
 waits at least 2 seconds between requests. It does not touch the big portals, whose terms forbid automated
 collection. Every run appends to `market/listings/history.csv`, so price changes and withdrawn listings show up over
 time. With `--archive` it also reads the oldest copy of each listing saved by the Internet Archive, to get an earlier

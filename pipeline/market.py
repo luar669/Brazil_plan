@@ -79,10 +79,12 @@ def main(cfg_path="config/pilot.yaml"):
     print(f"  {len(hoods)} neighbourhoods: {', '.join(hoods)}")
 
     print("agencies")
-    pl = read_parquet_geo(RAW / "places.parquet").to_crs(METRIC)
-    cat = pl["basic_category"].fillna("")
-    ag = pl[cat.str.contains("real_estate|home_developer|property_management") & (pl["confidence"].fillna(0) >= 0.3)].copy()
-    ag = ag[ag.distance(land) <= 15000]
+    mk = cfg.get("market", {})
+    wide = RAW / "places_wide.parquet"
+    pl = read_parquet_geo(wide if wide.exists() else RAW / "places.parquet").to_crs(METRIC)
+    cat = pl["basic_category"].fillna("") + " " + pl["taxonomy"].apply(lambda t: (t or {}).get("primary") or "")
+    ag = pl[cat.str.contains("real_estate|home_developer|property_management|apartment_agent|land_surveying") & (pl["confidence"].fillna(0) >= 0.3)].copy()
+    ag = ag[ag.distance(land) <= mk.get("agency_radius_km", 15) * 1000]
     ag["name"] = ag["names"].apply(lambda n: (n or {}).get("primary"))
     ag = ag[ag["name"].notna() & ~ag["name"].str.contains("secretaria|prefeitura|governo|câmara municipal", case=False)]
     ag["website"] = ag["websites"].apply(lambda w: w[0] if w is not None and len(w) else None)
@@ -94,8 +96,16 @@ def main(cfg_path="config/pilot.yaml"):
     sites["host"] = sites["website"].apply(host_of)
     sites = sites[~sites["host"].isin(SKIP_HOSTS) & (sites["host"] != "")]
     sites = sites.sort_values("km_to_town").drop_duplicates("host")
-    sites[["host", "name", "website", "km_to_town"]].to_csv(MARKET / "agency_sites.csv", index=False)
-    print(f"  {len(ag)} agencies, {len(sites)} with their own website")
+    sites["kind"] = "agency"
+    agg = pd.DataFrame(mk.get("aggregators", []))
+    if len(agg):
+        agg["website"] = "https://" + agg["host"]
+        agg["km_to_town"] = 0.0
+        agg["kind"] = "aggregator"
+        sites = pd.concat([agg, sites[~sites["host"].isin(agg["host"])]], ignore_index=True)
+    sites[["host", "name", "website", "km_to_town", "kind"]].to_csv(MARKET / "agency_sites.csv", index=False)
+    print(f"  {len(ag)} agencies, {int((sites['kind'] == 'agency').sum())} with their own website, "
+          f"{int((sites['kind'] == 'aggregator').sum())} aggregators")
 
 
 if __name__ == "__main__":

@@ -29,3 +29,30 @@ def test_rent_page():
     assert r["purpose"] == "rent" and r["price_brl"] == 2500.0
     assert r["bedrooms"] == 2 and r["area_m2"] == 80.0
     assert r["lat"] is None and r["neighbourhood"] == "Ganchos do Meio"
+
+
+def test_sitemap_prefers_local_files():
+    from pipeline.listings import sitemap_urls
+
+    index = """<sitemapindex><sitemap><loc>https://agg.com/sm/rio-de-janeiro.xml</loc></sitemap>
+    <sitemap><loc>https://agg.com/sm/santa-catarina.xml</loc></sitemap></sitemapindex>"""
+    sc = """<urlset><url><loc>https://agg.com/imovel/casa-palmas-governador-celso-ramos-1</loc></url>
+    <url><loc>https://agg.com/imovel/casa-centro-florianopolis-2</loc></url></urlset>"""
+    pages = {"https://agg.com/sitemap.xml": index, "https://agg.com/sm/santa-catarina.xml": sc,
+             "https://agg.com/sm/rio-de-janeiro.xml": "<urlset></urlset>"}
+    read = []
+
+    class FakeSite:
+        base = "https://agg.com"
+        sitemaps = ["https://agg.com/sitemap.xml"]
+
+        def allowed(self, url):
+            return True
+
+        def get(self, url):
+            read.append(url)
+            return 200, url, pages[url]
+
+    urls = sitemap_urls(FakeSite(), {"governador-celso-ramos"}, limit_files=2, prefer=("santa-catarina",))
+    assert urls == ["https://agg.com/imovel/casa-palmas-governador-celso-ramos-1"]
+    assert read == ["https://agg.com/sitemap.xml", "https://agg.com/sm/santa-catarina.xml"]

@@ -5,7 +5,7 @@ Usage:
   python -m pipeline.listings match
 
 collect
-  For each agency site in market/agency_sites.csv (nearest first):
+  For each site in market/agency_sites.csv (listing aggregators first, then agencies nearest first):
   - reads robots.txt and skips the site if it does not allow this crawler, honouring Crawl-delay (min 2 s)
   - reads only the site's sitemaps (no free crawling), and keeps URLs that name the town
   - fetches each listing page and reads price, purpose (sale or rent), area, type, coordinates and neighbourhood
@@ -110,7 +110,7 @@ class Site:
 
 
 # ---------------------------------------------------------------- sitemaps
-def sitemap_urls(site, town_slugs, limit_files=40, limit_urls=30000):
+def sitemap_urls(site, town_slugs, limit_files=40, limit_urls=30000, prefer=()):
     queue = list(getattr(site, "sitemaps", []) or []) or [site.base + "/sitemap.xml", site.base + "/sitemap_index.xml"]
     seen, out, files = set(), [], 0
     while queue and files < limit_files and len(out) < limit_urls:
@@ -129,7 +129,11 @@ def sitemap_urls(site, town_slugs, limit_files=40, limit_urls=30000):
                 continue
             u = loc.text.strip()
             if root.tag.endswith("sitemapindex"):
-                queue.append(u)
+                # national aggregators have thousands of sitemap files: read the ones that look local first
+                if any(p in u.lower() for p in prefer):
+                    queue.insert(0, u)
+                else:
+                    queue.append(u)
             else:
                 low = u.lower()
                 if any(t in low for t in town_slugs) and any(w in low for w in LISTING_WORDS):
@@ -266,12 +270,14 @@ def collect(cfg, max_sites, max_pages, archive):
             if not site.open():
                 report.append((s["host"], "skipped: robots.txt disallows or site unreachable"))
                 continue
-            urls = sitemap_urls(site, town_slugs)
+            big = s.get("kind") == "aggregator"
+            prefer = tuple(town_slugs) + ("santa-catarina", "-sc", "_sc", "/sc/") if big else ()
+            urls = sitemap_urls(site, town_slugs, limit_files=300 if big else 40, prefer=prefer)
             if not urls:
                 report.append((s["host"], "no sitemap listings for the town"))
                 continue
             n = 0
-            for u in urls[:max_pages]:
+            for u in urls[: max_pages * (4 if big else 1)]:
                 if not site.allowed(u):
                     continue
                 try:
@@ -356,7 +362,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("command", choices=["collect", "match"])
     ap.add_argument("--config", default="config/pilot.yaml")
-    ap.add_argument("--max-sites", type=int, default=80)
+    ap.add_argument("--max-sites", type=int, default=250)
     ap.add_argument("--max-pages", type=int, default=150)
     ap.add_argument("--archive", action="store_true")
     a = ap.parse_args()

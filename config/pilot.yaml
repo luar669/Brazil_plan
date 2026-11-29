@@ -30,3 +30,16 @@ weights:
   # crime is per town only (SSP-SC), so it does not change the ranking inside one town
 
 overture_release: "2026-11-18.0"
+
+market:
+  # agencies anywhere in this box are considered (Florianópolis to Balneário Camboriú);
+  # the collector only keeps their listings that name the town
+  agencies_bbox: [-49.00, -28.05, -48.30, -26.85]
+  agency_radius_km: 60
+  # listing aggregators whose robots.txt allowed generic crawlers on 2026-11-29.
+  # The collector checks robots.txt again on every run and skips a site that disallows it.
+  aggregators:
+    - {host: loft.com.br, name: Loft}
+    - {host: casamineira.com.br, name: Casa Mineira}
+    - {host: chavesnamao.com.br, name: Chaves na Mão}
+    - {host: imovelweb.com.br, name: Imovelweb}

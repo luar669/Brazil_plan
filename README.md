@@ -27,6 +27,26 @@ python -m pipeline.run analysis   # price per m², flags, development potential,
 Open `output/site/index.html` in a browser (no server needed). The full table of listings with their flags is
 `output/valuation_listings.csv` (opens in Excel or Numbers).
 
+## Publish on GitHub Pages
+
+The site is a static page, so GitHub Pages can host it with the normal street and satellite maps.
+
+```bash
+python -m pipeline.run analysis
+python -m pipeline.publish_pages      # copies output/site/ to docs/
+git add docs && git commit -m "Update site" && git push
+```
+
+One-time setup on github.com: **Settings > Pages > Build and deployment**: Source "Deploy from a branch",
+branch `main`, folder `/docs`. The address is then `https://luar669.github.io/brazil_plan/`.
+
+- GitHub Pages on a **private** repository needs a paid plan (GitHub Pro or higher). On a free plan, Pages only
+  works if the repository is public.
+- **The Pages site is public** even when the repository is private: anyone with the address can see the map,
+  the agencies and any prices you collected.
+- Without internet tiles (offline, or in a page that blocks outside images) the site switches by itself to
+  "Our map", a street map drawn from our own open data (`pipeline/basemap.py`).
+
 ## Run the price analysis
 
 1. **Collect prices** (needs a normal internet connection, so run it on your computer, not in a cloud sandbox):

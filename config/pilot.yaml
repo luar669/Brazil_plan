@@ -30,3 +30,31 @@ weights:
   # crime is per town only (SSP-SC), so it does not change the ranking inside one town
 
 overture_release: "2026-11-18.0"
+
+# ---------------------------------------------------------------- price analysis (pipeline.valuation)
+# "City" = the pilot town above. "Region" = the pilot town plus these neighbouring coastal towns.
+# Itapema, Balneário Camboriú and Florianópolis are left out on purpose: they are dense and much more
+# expensive, so they would make every listing here look cheap.
+region:
+  name: North coast of Greater Florianópolis
+  towns: [Governador Celso Ramos, Biguaçu, Tijucas, Porto Belo, Bombinhas]
+
+valuation:
+  min_sample: 5            # fewer comparable listings than this: no median, no flag
+  opportunity_sd: 1.0      # flag when price per m² is at least this many standard deviations below the median
+  # land, house and apartment are compared only with listings of the same type
+  types: [land, house, apartment]
+
+# Development potential per hexagon (pipeline.valuation)
+development:
+  vacant_built_share: 0.05      # below this a hexagon counts as empty land
+  low_built_share: 0.15         # below this, with small one-floor buildings, it counts as under-built
+  small_footprint_m2: 90        # median footprint below this = small houses
+  max_paved_road_m: 300         # needs a paved road this close to be buildable soon
+
+# Price sources the collector may use (pipeline.listings collect). Each was checked for permission;
+# see market/source_policy.md. Robots.txt is re-checked on every run.
+sources:
+  agencies: true          # local agency websites, sitemaps only, robots.txt respected
+  chavesnamao: true       # Chaves na Mão agent search API: robots.txt Content-Signal ai-input=yes, /.well-known/ and /api/mcp allowed
+  caixa: true             # Caixa's public list of bank-owned properties for sale (CSV download offered on its site)

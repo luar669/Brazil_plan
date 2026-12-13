@@ -1,0 +1,33 @@
+# Published price benchmarks, for context only. They are NOT used for the 1 SD flag, which compares a listing
+# with the medians of the listings we collected (same type, same town or region).
+#
+# FipeZap residential sale index: average asking price per m² of apartments listed on ZAP/VivaReal.
+# It covers big cities only; none of the pilot region's small towns are in it. Itapema, Balneário Camboriú and
+# Florianópolis are the nearest market references, and the 12-month change shows the regional trend.
+# Source: Fipe, "Índice FipeZAP residencial venda", monthly reports (downloads.fipe.org.br/indices/fipezap/).
+fipezap:
+  - period: 2025-12
+    source: https://downloads.fipe.org.br/indices/fipezap/fipezap-202512-residencial-venda-pub.pdf
+    price_m2_brl:
+      Balneário Camboriú: 14906
+      Itapema: 14843
+      Itajaí: 12848
+      Florianópolis: 12773
+      São José: 8870
+      Joinville: 8125
+      Blumenau: 7645
+    change_12m:
+      Balneário Camboriú: 0.0723
+      Itapema: 0.0997
+      Itajaí: 0.0881
+      Florianópolis: 0.0865
+      São José: 0.1131
+      Joinville: 0.0699
+      Blumenau: 0.0862
+  - period: 2026-09
+    source: https://forbes.com.br/forbes-money/forbes-real-estate/2026/10/metro-quadrado-vitoria-quase-16-mil-fipezap-setembro-2026/
+    price_m2_brl:
+      Balneário Camboriú: 15369
+      Itapema: 15340
+      Florianópolis: 13607
+      Itajaí: 13453

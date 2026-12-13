@@ -1,7 +1,8 @@
 """Collect property listings from local agency websites, politely, and keep a price history.
 
 Usage:
-  python -m pipeline.listings collect [--max-sites 80] [--max-pages 150] [--archive]
+  python -m pipeline.listings collect [--max-sites 80] [--max-pages 150] [--archive] [--only agencies,chavesnamao,caixa]
+  python -m pipeline.listings import-caixa <Lista_imoveis_SC.csv>
   python -m pipeline.listings match
 
 collect
@@ -9,11 +10,19 @@ collect
   - reads robots.txt and skips the site if it does not allow this crawler, honouring Crawl-delay (min 2 s)
   - reads only the site's sitemaps (no free crawling), and keeps URLs that name the town
   - fetches each listing page and reads price, purpose (sale or rent), area, type, coordinates and neighbourhood
+  - keeps listings in the pilot town and in the region towns (config `region.towns`), each tagged with its town,
+    so the price analysis can compare against the city and the region median
   - appends every observation to market/listings/history.csv, so prices are tracked between runs
   - with --archive, also asks the Internet Archive (Wayback Machine) for the oldest saved copy of each
     listing and reads its price, to get a first-seen price
   Run it from a normal internet connection (your computer). Cloud sandboxes usually cannot reach agency sites.
   It needs only market/agency_sites.csv and market/neighbourhoods.json (kept in git), not the raw data.
+  Besides agency sites it reads two sources that allow it (see market/source_policy.md):
+  - Chaves na Mão through its agent search API (pipeline/sources/chavesnamao.py)
+  - Caixa's public CSV of bank-owned properties (pipeline/sources/caixa.py)
+
+import-caixa
+  Reads a Caixa list you downloaded by hand (when the site shows a bot check to scripts).
 
 match
   Places listings on the map: by their own coordinates when the page has them (then linked to the nearest
@@ -41,8 +50,8 @@ MARKET = Path("market")
 HIST = MARKET / "listings" / "history.csv"
 CURRENT = MARKET / "listings" / "current.json"
 OUT = Path("output")
-FIELDS = ["seen_at", "url", "agency", "status", "purpose", "type", "price_brl", "area_m2", "bedrooms",
-          "lat", "lon", "neighbourhood", "title", "archived_at", "archived_price_brl"]
+FIELDS = ["seen_at", "url", "source", "agency", "town", "status", "purpose", "type", "price_brl", "area_m2", "area_min_m2",
+          "bedrooms", "lat", "lon", "neighbourhood", "title", "archived_at", "archived_price_brl", "appraisal_brl"]
 
 LISTING_WORDS = ("imovel", "imoveis", "casa", "terreno", "lote", "venda", "aluguel", "locacao", "apartamento",
                  "sobrado", "chacara", "propriedade", "property", "detalhe", "anuncio")
@@ -213,6 +222,7 @@ def parse_listing(url, text, hoods):
             rec["lat"], rec["lon"] = float(m.group(1)), float(m.group(2))
     areas = [a for a in (_num(m.group(1)) for m in AREA_RE.finditer(title + " " + desc + " " + plain[:20000])) if a and 15 <= a <= 200_000]
     rec["area_m2"] = max(areas) if areas else None  # the largest is usually the lot
+    rec["area_min_m2"] = min(areas) if len(set(areas)) > 1 else None  # the smallest is usually the built area
     bed = BED_RE.search(blob)
     rec["bedrooms"] = int(bed.group(1)) if bed else None
     rec["purpose"] = purpose
@@ -243,24 +253,74 @@ def wayback_oldest(url):
 
 
 # ---------------------------------------------------------------- commands
-def collect(cfg, max_sites, max_pages, archive):
+def town_of(text, towns, default):
+    """Which region town a listing is in, from its URL, title or text. `default` when only a neighbourhood matched."""
+    low = slug(text)
+    hits = [t for t in towns if slug(t) in low]
+    return max(hits, key=len) if hits else default
+
+
+def _open_history():
+    import pandas as pd
+
+    HIST.parent.mkdir(parents=True, exist_ok=True)
+    if HIST.exists():  # older files lack the newer columns: rewrite them once with the full header
+        with open(HIST) as fh:
+            header = fh.readline().strip().split(",")
+        if header != FIELDS:
+            old = pd.read_csv(HIST, dtype=str)
+            old.reindex(columns=FIELDS).to_csv(HIST, index=False)
+    new_file = not HIST.exists()
+    fh = open(HIST, "a", newline="")
+    w = csv.DictWriter(fh, fieldnames=FIELDS)
+    if new_file:
+        w.writeheader()
+    return fh, w
+
+
+def collect(cfg, max_sites, max_pages, archive, only=None):
     import pandas as pd
 
     town = cfg["town"]["name"]
+    region = cfg.get("region", {}).get("towns", [town])
+    src_cfg = cfg.get("sources", {"agencies": True})
+    use = {k for k, v in src_cfg.items() if v} if not only else set(only)
     town_slugs = {slug(town), slug(town).replace("governador", "gov"), slug(town).split("-", 1)[-1]}
+    town_slugs |= {slug(t) for t in region}
     hoods_doc = json.loads((MARKET / "neighbourhoods.json").read_text())
     hoods = sorted(hoods_doc["hoods"], key=len, reverse=True)
     town_slugs |= {slug(h) for h in hoods if len(h) > 6}
-    sites = pd.read_csv(MARKET / "agency_sites.csv").head(max_sites)
-    HIST.parent.mkdir(parents=True, exist_ok=True)
-    new_file = not HIST.exists()
     now = dt.datetime.now().isoformat(timespec="seconds")
     current = json.loads(CURRENT.read_text()) if CURRENT.exists() else {}
     report = []
-    with open(HIST, "a", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=FIELDS)
-        if new_file:
-            w.writeheader()
+    fh, w = _open_history()
+
+    def record(u, rec):
+        prev = current.get(u, {})
+        if archive and "archived_at" not in prev and rec.get("status") == "listed" and rec.get("source") == "agency":
+            rec["archived_at"], rec["archived_price_brl"] = wayback_oldest(u)
+        else:
+            rec["archived_at"], rec["archived_price_brl"] = prev.get("archived_at"), prev.get("archived_price_brl")
+        rec["first_seen"] = prev.get("first_seen", now)
+        rec.update({"seen_at": now, "url": u})
+        w.writerow({k: rec.get(k) for k in FIELDS})
+        current[u] = {**prev, **{k: v for k, v in rec.items() if v is not None}}
+
+    if "chavesnamao" in use:
+        from pipeline.sources import chavesnamao
+        n = 0
+        for rec in chavesnamao.collect(AGENT, region, "SC", {town: list(hoods)}):
+            record(rec["url"], rec)
+            n += 1
+        report.append(("chavesnamao.com.br", f"{n} listings from the agent search API"))
+    if "caixa" in use:
+        from pipeline.sources import caixa
+        recs = caixa.collect(AGENT, region)
+        for rec in recs:
+            record(rec["url"], rec)
+        report.append(("venda-imoveis.caixa.gov.br", f"{len(recs)} bank-owned properties"))
+    if "agencies" in use:
+        sites = pd.read_csv(MARKET / "agency_sites.csv").head(max_sites)
         for _, s in sites.iterrows():
             site = Site(s["host"])
             if not site.open():
@@ -268,7 +328,7 @@ def collect(cfg, max_sites, max_pages, archive):
                 continue
             urls = sitemap_urls(site, town_slugs)
             if not urls:
-                report.append((s["host"], "no sitemap listings for the town"))
+                report.append((s["host"], "no sitemap listings for the region"))
                 continue
             n = 0
             for u in urls[:max_pages]:
@@ -277,25 +337,52 @@ def collect(cfg, max_sites, max_pages, archive):
                 try:
                     status, final, text = site.get(u)
                     rec = parse_listing(final, text, hoods)
+                    rec["town"] = town_of(u + " " + rec.get("title", ""), region, town if rec.get("neighbourhood") else None) \
+                        or town_of(text[:20000], region, town)
                 except urllib.error.HTTPError as e:
                     rec = {"status": "gone" if e.code in (404, 410) else f"http {e.code}"}
-                except Exception as e:
+                except Exception:
                     rec = {"status": "error"}
-                rec.update({"seen_at": now, "url": u, "agency": s["name"]})
-                prev = current.get(u, {})
-                if archive and "archived_at" not in prev and rec.get("status") == "listed":
-                    rec["archived_at"], rec["archived_price_brl"] = wayback_oldest(u)
-                else:
-                    rec["archived_at"], rec["archived_price_brl"] = prev.get("archived_at"), prev.get("archived_price_brl")
-                rec["first_seen"] = prev.get("first_seen", now)
-                w.writerow({k: rec.get(k) for k in FIELDS})
-                current[u] = {**prev, **{k: v for k, v in rec.items() if v is not None}}
+                rec.update({"agency": s["name"], "source": "agency"})
+                record(u, rec)
                 n += 1
             report.append((s["host"], f"{n} listing pages read"))
             print(f"{s['host']}: {n} listing pages")
+    fh.close()
     CURRENT.write_text(json.dumps(current, ensure_ascii=False, indent=1))
-    (MARKET / "listings" / "last_run.txt").write_text("\n".join(f"{h}\t{r}" for h, r in report))
+    (MARKET / "listings" / "last_run.txt").write_text(f"run {now}\n" + "\n".join(f"{h}\t{r}" for h, r in report))
     print(f"{len(current)} listings known; report in market/listings/last_run.txt")
+
+
+def import_caixa(cfg, path):
+    from pipeline.sources import caixa
+
+    region = cfg.get("region", {}).get("towns", [cfg["town"]["name"]])
+    raw = Path(path).read_bytes()
+    recs = caixa.parse(raw.decode("latin-1"), region)
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    current = json.loads(CURRENT.read_text()) if CURRENT.exists() else {}
+    fh, w = _open_history()
+    for rec in recs:
+        prev = current.get(rec["url"], {})
+        rec.update({"seen_at": now, "first_seen": prev.get("first_seen", now)})
+        w.writerow({k: rec.get(k) for k in FIELDS})
+        current[rec["url"]] = {**prev, **{k: v for k, v in rec.items() if v is not None}}
+    fh.close()
+    CURRENT.parent.mkdir(parents=True, exist_ok=True)
+    CURRENT.write_text(json.dumps(current, ensure_ascii=False, indent=1))
+    print(f"imported {len(recs)} Caixa properties in the region")
+
+
+def match_hood(name, hoods):
+    """Map a portal's neighbourhood name to ours: exact, else one name contained in the other ("Armação")."""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    if name in hoods:
+        return name
+    s = slug(name)
+    hits = [h for h in hoods if s and (s in slug(h) or slug(h) in s)]
+    return hits[0] if len(hits) == 1 else None
 
 
 def match(cfg):
@@ -318,8 +405,13 @@ def match(cfg):
     bld["bid"] = bld.index
 
     cur = cur[cur.get("status", "listed") == "listed"].copy()
-    for c in ["lat", "lon", "price_brl", "area_m2", "archived_price_brl"]:
+    if "town" in cur:  # region listings feed the region median but are not drawn on the pilot town map
+        cur = cur[cur["town"].isna() | (cur["town"] == cfg["town"]["name"])]
+    for c in ["lat", "lon", "price_brl", "area_m2", "area_min_m2", "archived_price_brl", "appraisal_brl"]:
         cur[c] = pd.to_numeric(cur.get(c), errors="coerce")
+    if "neighbourhood" not in cur:
+        cur["neighbourhood"] = None
+    cur["neighbourhood"] = cur["neighbourhood"].map(lambda n: match_hood(n, list(hood_pt.index)))
     # price history per URL
     hist["price_brl"] = pd.to_numeric(hist["price_brl"], errors="coerce")
     hp = hist.dropna(subset=["price_brl"]).groupby("url")["price_brl"].agg(["min", "max", "count"])
@@ -339,7 +431,7 @@ def match(cfg):
     j = j[~j.index.duplicated()]
     allp["h3"] = j["h3"]
     allp["hood"] = allp["neighbourhood"].fillna(allp["h3"].map(hoods["hex_to_hood"]))
-    keep = ["url", "agency", "purpose", "type", "price_brl", "area_m2", "bedrooms", "title", "placed", "h3", "hood",
+    keep = ["url", "source", "agency", "town", "purpose", "type", "price_brl", "area_m2", "area_min_m2", "appraisal_brl", "bedrooms", "title", "placed", "h3", "hood",
             "building_id", "first_seen", "seen_at", "archived_at", "archived_price_brl", "min", "max", "count"]
     for k in keep:
         if k not in allp:
@@ -354,7 +446,9 @@ def match(cfg):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["collect", "match"])
+    ap.add_argument("command", choices=["collect", "match", "import-caixa"])
+    ap.add_argument("file", nargs="?", help="for import-caixa: the CSV you downloaded")
+    ap.add_argument("--only", help="comma-separated sources: agencies,chavesnamao,caixa")
     ap.add_argument("--config", default="config/pilot.yaml")
     ap.add_argument("--max-sites", type=int, default=80)
     ap.add_argument("--max-pages", type=int, default=150)
@@ -362,7 +456,9 @@ def main():
     a = ap.parse_args()
     cfg = yaml.safe_load(open(a.config))
     if a.command == "collect":
-        collect(cfg, a.max_sites, a.max_pages, a.archive)
+        collect(cfg, a.max_sites, a.max_pages, a.archive, a.only.split(",") if a.only else None)
+    elif a.command == "import-caixa":
+        import_caixa(cfg, a.file)
     else:
         match(cfg)
 

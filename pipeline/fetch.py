@@ -29,6 +29,21 @@ AGG = f"{IBGE_FTP}/Censos/Censo_Demografico_2022/Agregados_por_Setores_Censitari
 TRACTS_URL = f"{AGG}/malha_com_atributos/setores/gpkg/UF/SC/SC_setores_CD2022.gpkg"
 HOUSEHOLD2_URL = f"{AGG}/Agregados_por_Setor_csv/Agregados_por_setores_caracteristicas_domicilio2_BR_20250417.zip"
 DEM_URL = "https://copernicus-dem-30m.s3.amazonaws.com/{n}/{n}.tif"
+# Census 2010, for the development history (households 2010 vs 2022 per census tract)
+C2010_AGG_DIR = f"{IBGE_FTP}/Censos/Censo_Demografico_2010/Resultados_do_Universo/Agregados_por_Setores_Censitarios/"
+C2010_MESH_URL = (f"{IBGE_GEOFTP}/organizacao_do_territorio/malhas_territoriais/malhas_de_setores_censitarios__divisoes_intramunicipais"
+                  "/censo_2010/setores_censitarios_shp/sc/sc_setores_censitarios.zip")
+
+
+def latest_in_dir(url: str, prefix: str) -> str:
+    """IBGE renames its files when it republishes them (SC_20231030.zip, SC_20260615.zip...): pick the newest."""
+    import re
+    with urllib.request.urlopen(url, timeout=60) as r:
+        page = r.read().decode("utf-8", "replace")
+    names = sorted(set(re.findall(r'href="(' + re.escape(prefix) + r'_[0-9]{8}\.zip)"', page)))
+    if not names:
+        raise RuntimeError(f"no {prefix}_YYYYMMDD.zip in {url}")
+    return url + names[-1]
 
 
 def download(url: str, dest: Path) -> Path:
@@ -77,6 +92,16 @@ def main(cfg_path="config/pilot.yaml"):
     print("IBGE census tracts and household data")
     download(TRACTS_URL, RAW / "SC_setores_CD2022.gpkg")
     unzip(download(HOUSEHOLD2_URL, RAW / "domicilio2_BR.zip"))
+    print("IBGE Census 2010 tracts and basic counts (development history)")
+    unzip(download(C2010_MESH_URL, RAW / "c2010" / "sc_setores_2010.zip"))
+    agg = RAW / "c2010" / "SC_agregados_2010.zip"
+    if not agg.exists():
+        download(latest_in_dir(C2010_AGG_DIR, "SC"), agg)
+    with zipfile.ZipFile(agg) as z:
+        name = next(n for n in z.namelist() if n.endswith("CSV/Basico_SC.csv"))
+        target = RAW / "c2010" / "Basico_SC.csv"
+        if not target.exists():
+            target.write_bytes(z.read(name))
     print("Copernicus DEM")
     for n in dem_tiles(bbox):
         download(DEM_URL.format(n=n), RAW / f"{n}.tif")
@@ -84,6 +109,7 @@ def main(cfg_path="config/pilot.yaml"):
     overture.extract("buildings", "building", bbox, RAW / "buildings.parquet", rel)
     overture.extract("transportation", "segment", bbox, RAW / "roads.parquet", rel)
     overture.extract("places", "place", sbbox, RAW / "places.parquet", rel)
+    overture.extract("divisions", "division", sbbox, RAW / "divisions.parquet", rel)  # neighbourhood names
     print("done")
 
 

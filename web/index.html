@@ -13,14 +13,37 @@
 <div id="wrap">
   <div id="map"></div>
   <aside id="side">
+    <nav id="tabs"><button data-tab="zoning-panel" class="on">Zones</button><button data-tab="prices-panel">Prices <span id="opp-badge"></span></button><button data-tab="growth-panel">Development</button></nav>
     <div id="zoning-panel">
       <h1 id="town-name"></h1>
       <p class="muted">Hexagons within <span id="maxd"></span> m of the sea, coloured by score. Grey hexagons fail a hard filter. <b>Double-click a hexagon</b> to open the detail view of that zone.</p>
       <div class="legend"><span style="background:#d7301f"></span><span style="background:#fc8d59"></span><span style="background:#fdcc8a"></span><span style="background:#a6d96a"></span><span style="background:#1a9641"></span><em class="muted">low to high score</em></div>
-      <h2>Weights</h2>
-      <div id="sliders"></div>
       <h2>Top zones</h2>
       <ol id="top-zones"></ol>
+      <details><summary>Weights</summary><div id="sliders"></div></details>
+    </div>
+    <div id="prices-panel" hidden>
+      <h1>Price per m²</h1>
+      <p class="muted">Asking price ÷ area, compared with listings of the same type. <b>Opportunity</b> = at least <span id="k-sd">1</span> standard deviation below the city or the region median.</p>
+      <div id="type-pick" class="seg"></div>
+      <div id="kpis" class="kpis"></div>
+      <div id="avail" class="avail"></div>
+      <div class="filters">
+        <label><input type="checkbox" id="f-opp"> Opportunities only</label>
+        <label><input type="checkbox" id="f-pot"> Potential future only</label>
+        <label><input type="checkbox" id="f-city" checked> <span id="f-city-label">This town only</span></label>
+      </div>
+      <div id="price-list"></div>
+      <details id="bench-box"><summary>Market benchmarks (FipeZap)</summary><div id="bench"></div></details>
+    </div>
+    <div id="growth-panel" hidden>
+      <h1>Development potential</h1>
+      <p class="muted">Purple hexagons are <b>potential future properties</b>: empty or lightly built land with small one-floor houses, a paved road close by, and households growing there between the 2010 and 2022 census (or, without census history, more addresses around than usual).</p>
+      <div id="growth-kpis" class="kpis"></div>
+      <label><input type="checkbox" id="show-potential" checked> Show on map</label>
+      <h2>Top potential areas</h2>
+      <ol id="potential-list"></ol>
+      <p class="muted">Construction year is not published as open data here. Ask the town hall for the property register (LAI request) to confirm the age of a house.</p>
     </div>
     <div id="detail-panel" hidden>
       <button id="back">Back to zoning map</button>
@@ -28,7 +51,7 @@
       <p class="muted" id="zone-sub"></p>
       <div id="zone-metrics"></div>
       <h2>Candidate houses <span class="muted" id="cand-count"></span></h2>
-      <p class="muted">Up to 2 floors, 40 to 400 m², at least 80% of the 30 m around open. Click one to zoom.</p>
+      <p class="muted">Up to 2 floors, 40 to 400 m², at least 80% of the 30 m around open. Purple outline: small one-floor house on open land in a growing area (redevelopment potential). Click one to zoom.</p>
       <ol id="cand-list"></ol>
       <h2>For sale or rent <span class="muted" id="list-count"></span></h2>
       <div id="listings"></div>
@@ -51,6 +74,8 @@
 <script src="data/agencies.js"></script>
 <script src="data/hoods.js"></script>
 <script src="data/listings.js"></script>
+<script src="data/valuation.js"></script>
+<script src="data/valuation_listings.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

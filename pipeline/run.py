@@ -13,7 +13,7 @@ import time
 
 import yaml
 
-from pipeline import build_detail, build_grid, build_site, fetch, history, listings, make_map, market, valuation
+from pipeline import basemap, build_detail, build_grid, build_site, fetch, history, listings, make_map, market, valuation
 
 
 def step(name, fn, *a):
@@ -39,6 +39,7 @@ def main():
         step("zoning map (single file)", make_map.main, a.config)
         step("buildings, open land, services", build_detail.main, a.config)
         step("agencies and neighbourhoods", market.main, a.config)
+        step("own street map (for when map tiles cannot load)", basemap.main, a.config)
     if a.job in ("prices", "all"):
         step("collect prices", listings.collect, cfg, a.max_sites, a.max_pages, a.archive,
              a.only.split(",") if a.only else None)

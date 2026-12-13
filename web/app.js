@@ -36,6 +36,20 @@
   // ---------- map ----------
   const map = L.map('map', { doubleClickZoom: false, preferCanvas: false });
   const streets = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+  // our own street map from open data (pipeline.basemap): used when tiles cannot load
+  const ownMap = L.layerGroup();
+  if (D.basemap) {
+    map.createPane('ownbase').style.zIndex = 250; // above tiles, below hexagons and markers
+    const cv = L.canvas({ padding: 0.3, pane: 'ownbase' });
+    L.geoJSON(D.basemap.land, { pane: 'ownbase', renderer: cv, interactive: false, style: (f) => ({ stroke: false, fillColor: f.properties.kind === 'town' ? '#f4f1e8' : '#e9e6dc', fillOpacity: 1 }) }).addTo(ownMap);
+    const roadStyle = (casing) => (f) => {
+      const r = f.properties.r, w = [0, 5, 4, 3, 2, 1.2][r] || 1.5;
+      return casing ? { color: '#b9b4a6', weight: w + 1.5, opacity: 1 }
+        : { color: r <= 2 ? '#f6c46b' : f.properties.p ? '#ffffff' : '#ece4cf', weight: w, opacity: 1, dashArray: !f.properties.p && r >= 4 ? '3 2' : null };
+    };
+    L.geoJSON(D.basemap.roads, { pane: 'ownbase', renderer: cv, interactive: false, style: roadStyle(true) }).addTo(ownMap);
+    L.geoJSON(D.basemap.roads, { pane: 'ownbase', renderer: cv, style: roadStyle(false), onEachFeature: (f, l) => { if (f.properties.n) l.bindTooltip(f.properties.n, { sticky: true }); } }).addTo(ownMap);
+  }
   const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Esri World Imagery' });
 
   // centroid per hexagon
@@ -102,7 +116,12 @@
   const priceLayer = L.layerGroup(D.listings.features.filter((f) => f.properties.placed === 'exact' && f.properties.purpose !== 'rent').map((f) =>
     L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { radius: f.properties.opportunity ? 7 : 5, color: '#fff', weight: 1.5, fillColor: listingColour(f.properties), fillOpacity: 1 })
       .bindPopup(() => listingCard(f.properties)))).addTo(map);
-  L.control.layers({ Streets: streets, Satellite: satellite }, { Hexagons: hexLayer, Coastline: coastLayer, 'Development potential': potentialLayer, 'Listings (by flag)': priceLayer }).addTo(map);
+  // if street tiles fail (offline, or a page that blocks outside images), switch to our own map once
+  let tileErrors = 0;
+  streets.on('tileerror', () => {
+    if (++tileErrors === 3 && D.basemap && map.hasLayer(streets)) { map.removeLayer(streets); ownMap.addTo(map); }
+  });
+  L.control.layers({ Streets: streets, Satellite: satellite, 'Our map (offline)': ownMap }, { Hexagons: hexLayer, Coastline: coastLayer, 'Development potential': potentialLayer, 'Listings (by flag)': priceLayer }).addTo(map);
   map.fitBounds(hexLayer.getBounds());
 
   function restyle() { hexLayer.setStyle(hexStyle); renderTopZones(); }

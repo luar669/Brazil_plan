@@ -89,6 +89,8 @@ def main(cfg_path="config/pilot.yaml"):
     write_js("services", slim(OUT / "services.geojson"))
     write_js("agencies", slim(OUT / "agencies.geojson"))
     write_js("hoods", json.loads((Path("market") / "neighbourhoods.json").read_text()))
+    bm = OUT / "basemap.json"
+    write_js("basemap", json.loads(bm.read_text()) if bm.exists() else None)
     val = OUT / "valuation.json"
     write_js("valuation", json.loads(val.read_text()) if val.exists() else None)
     vl = OUT / "valuation_listings.csv"

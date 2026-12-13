@@ -1,6 +1,7 @@
 """Assemble the static website in output/site/ from web/ and the pipeline outputs.
 
-Usage: python -m pipeline.build_site [config/pilot.yaml]   (run after build_grid, build_detail, market and listings match)
+Usage: python -m pipeline.build_site [config/pilot.yaml]   (run after build_grid, build_detail, market, listings match
+and valuation; or simply `python -m pipeline.run analysis`)
 Open output/site/index.html in a browser (works from disk, no server needed),
 or publish output/site/ on any static host such as GitHub Pages.
 """
@@ -22,7 +23,16 @@ KEEP_GRID = [
     "h3", "passes", "score", "dist_sea_m", "elevation_m", "built_share", "buildings", "addresses_500m",
     "large_buildings_500m", "water_share", "sewer_share", "dist_road_m", "dist_paved_road_m",
     "dist_main_road_m", "dist_hospital_km", "dist_supermarket_km", "shops_2km", "restaurants_2km",
+    # from pipeline.valuation (output/potential.csv)
+    "land_use", "potential_future", "potential_reason", "development_history", "hh_2010", "hh_2022", "hh_growth",
 ]
+
+
+def clean(v):
+    """JSON has no NaN: write None instead."""
+    if isinstance(v, float) and v != v:
+        return None
+    return v
 
 
 def round_coords(obj, nd=6):
@@ -33,11 +43,14 @@ def round_coords(obj, nd=6):
     return obj
 
 
-def slim(path, keep=None):
+def slim(path, keep=None, extra=None, key="h3"):
     fc = json.loads(Path(path).read_text())
     for f in fc["features"]:
+        if extra is not None:
+            f["properties"].update(extra.get(f["properties"].get(key), {}))
         if keep:
             f["properties"] = {k: v for k, v in f["properties"].items() if k in keep or k.startswith("s_")}
+        f["properties"] = {k: clean(v) for k, v in f["properties"].items()}
         f["geometry"]["coordinates"] = round_coords(f["geometry"]["coordinates"])
     return fc
 
@@ -62,13 +75,30 @@ def main(cfg_path="config/pilot.yaml"):
         "sources": "IBGE BC25 and Census 2022, Copernicus DEM, Overture Maps (OSM, Google, Microsoft)",
         "built": datetime.date.today().isoformat(),
     })
-    write_js("grid", slim(OUT / "grid.geojson", KEEP_GRID))
+    pot = OUT / "potential.csv"
+    extra = None
+    if pot.exists():
+        import pandas as pd
+        p = pd.read_csv(pot).set_index("h3")
+        p = p.astype(object).where(p.notna(), None)
+        extra = p.to_dict("index")
+    write_js("grid", slim(OUT / "grid.geojson", KEEP_GRID, extra))
     write_js("coast", slim(OUT / "coast.geojson"))
     write_js("buildings", slim(OUT / "buildings.geojson"))
     write_js("openland", slim(OUT / "openland.geojson"))
     write_js("services", slim(OUT / "services.geojson"))
     write_js("agencies", slim(OUT / "agencies.geojson"))
     write_js("hoods", json.loads((Path("market") / "neighbourhoods.json").read_text()))
+    val = OUT / "valuation.json"
+    write_js("valuation", json.loads(val.read_text()) if val.exists() else None)
+    vl = OUT / "valuation_listings.csv"
+    rows = []
+    if vl.exists():
+        import pandas as pd
+        t = pd.read_csv(vl)
+        t = t.astype(object).where(t.notna(), None)
+        rows = [{k: clean(v) for k, v in r.items()} for r in t.to_dict("records")]
+    write_js("valuation_listings", rows)
     lst = OUT / "listings.geojson"
     write_js("listings", slim(lst) if lst.exists() else {"type": "FeatureCollection", "features": []})
     size = sum(f.stat().st_size for f in SITE.rglob("*") if f.is_file())

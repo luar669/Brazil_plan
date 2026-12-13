@@ -8,6 +8,7 @@
 
   // ---------- helpers ----------
   const $ = (id) => document.getElementById(id);
+  const pct = (v) => (v == null || Number.isNaN(v) ? 'n/a' : (v > 0 ? '+' : '') + Math.round(v * 100) + '%');
   const fmt = (v, d = 0) => (v == null || Number.isNaN(v) ? 'n/a' : Number(v).toFixed(d));
   function km(a, b) { // haversine, [lng, lat]
     const R = 6371, r = Math.PI / 180;
@@ -62,6 +63,19 @@
     t += q.placed === 'neighbourhood' ? ', location: neighbourhood only' : '';
     return '<a target="_blank" rel="noopener" href="' + q.url + '">' + t + '</a> <span class="muted">' + (q.agency || '') + '</span>';
   }
+  function listingCard(q) {
+    const kind = { house: 'House', land: 'Land', apartment: 'Apartment' }[q.type] || 'Property';
+    const tags = [];
+    if (q.opportunity) tags.push('<span class="tag opp">Opportunity' + (q.opportunity_city && q.opportunity_region ? ' (city + region)' : q.opportunity_city ? ' (city)' : ' (region)') + '</span>');
+    if (q.potential_future) tags.push('<span class="tag pot" title="' + (q.potential_reason || '') + '">Potential future</span>');
+    if (q.price_history) tags.push('<span class="tag hist">Price history ' + pct(q.price_change) + '</span>');
+    if (q.check_data) tags.push('<span class="tag chk">Check data</span>');
+    const vs = (v, z, label) => v == null ? '' : '<span class="' + (v < 0 ? 'neg' : 'pos') + '">' + pct(v) + '</span> vs ' + label + ' median (' + (z < 0 ? '' : '+') + fmt(z, 1) + ' SD)';
+    return '<div class="card' + (q.opportunity ? ' opp' : '') + '"><div class="top"><a target="_blank" rel="noopener" href="' + q.url + '">' + kind + (q.town && q.town !== cfg.town ? ', ' + q.town : '') +
+      (q.neighbourhood || q.hood ? ', ' + (q.neighbourhood || q.hood) : '') + '</a><span class="pm2">' + (q.price_m2 ? 'R$ ' + Math.round(q.price_m2).toLocaleString('pt-BR') + '/m²' : 'no R$/m²') + '</span></div>' +
+      '<div class="muted">' + brl(q.price_brl) + (q.area_m2 ? ', ' + Math.round(q.area_m2).toLocaleString('pt-BR') + ' m²' + (q.price_m2_basis ? ' (' + q.price_m2_basis + ')' : '') : '') + ' &middot; ' + (q.agency || q.source || '') + '</div>' +
+      '<div>' + [vs(q.vs_city_median, q.z_city, 'city'), vs(q.vs_region_median, q.z_region, 'region')].filter(Boolean).join('<br>') + '</div>' + tags.join('') + '</div>';
+  }
   function hexStyle(f) {
     const inZone = zone && zone.has(f.properties.h3);
     return {
@@ -80,7 +94,15 @@
     },
   }).addTo(map);
   const coastLayer = L.geoJSON(D.coast, { style: { color: '#1f78b4', weight: 2 }, interactive: false }).addTo(map);
-  L.control.layers({ Streets: streets, Satellite: satellite }, { Hexagons: hexLayer, Coastline: coastLayer }).addTo(map);
+  const potentialLayer = L.geoJSON({ type: 'FeatureCollection', features: D.grid.features.filter((f) => f.properties.potential_future) }, {
+    style: { color: '#7b3294', weight: 2, fill: true, fillColor: '#7b3294', fillOpacity: 0.12, dashArray: '4 3' },
+    onEachFeature: (f, l) => { l.bindTooltip('Potential future property: ' + (f.properties.potential_reason || ''), { sticky: true }); l.on('click', () => showHex(f.properties)); l.on('dblclick', (e) => { L.DomEvent.stop(e); openZone(f.properties); }); },
+  });
+  function listingColour(q) { return q.check_data ? '#d7301f' : q.opportunity ? '#1a9641' : q.potential_future ? '#7b3294' : '#555'; }
+  const priceLayer = L.layerGroup(D.listings.features.filter((f) => f.properties.placed === 'exact' && f.properties.purpose !== 'rent').map((f) =>
+    L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { radius: f.properties.opportunity ? 7 : 5, color: '#fff', weight: 1.5, fillColor: listingColour(f.properties), fillOpacity: 1 })
+      .bindPopup(() => listingCard(f.properties)))).addTo(map);
+  L.control.layers({ Streets: streets, Satellite: satellite }, { Hexagons: hexLayer, Coastline: coastLayer, 'Development potential': potentialLayer, 'Listings (by flag)': priceLayer }).addTo(map);
   map.fitBounds(hexLayer.getBounds());
 
   function restyle() { hexLayer.setStyle(hexStyle); renderTopZones(); }
@@ -115,6 +137,9 @@
       ['Distance to sea', fmt(p.dist_sea_m) + ' m'], ['Elevation', fmt(p.elevation_m, 1) + ' m'], ['Built share', fmt(p.built_share * 100) + '%'],
       ['Census addresses within 500 m', p.addresses_500m], ['Sewer network (tract)', fmt(p.sewer_share * 100) + '%'],
       ['Nearest paved road', fmt(p.dist_paved_road_m) + ' m'], ['Nearest hospital', fmt(p.dist_hospital_km, 1) + ' km'],
+      ['Land use', p.land_use || 'n/a'],
+      ['Households 2010 → 2022', p.development_history ? fmt(p.hh_2010, 1) + ' → ' + fmt(p.hh_2022, 1) + (p.hh_growth != null ? ' (' + pct(p.hh_growth) + ')' : '') : 'no census history'],
+      ['Potential future property', p.potential_future ? 'yes: ' + (p.potential_reason || '') : 'no'],
     ]) + '<p>' + links(p._c) + '</p>';
     if (target) { target.innerHTML = html; target.classList.remove('muted'); }
     else L.popup().setLatLng([p._c[1], p._c[0]]).setContent(html).openOn(map);
@@ -145,7 +170,8 @@
     const blds = D.buildings.features.filter((f) => zone.has(f.properties.h3));
     const bl = L.geoJSON({ type: 'FeatureCollection', features: blds }, {
       style: (f) => f.properties.candidate
-        ? { color: '#e66101', weight: 1.5, fillColor: '#fdb863', fillOpacity: 0.8 }
+        ? { color: f.properties.redevelop ? '#7b3294' : '#e66101', weight: f.properties.redevelop ? 2.5 : 1.5, fillColor: '#fdb863', fillOpacity: 0.8 }
+        : f.properties.redevelop ? { color: '#7b3294', weight: 2, fillColor: '#c2a5cf', fillOpacity: 0.8 }
         : { color: '#555', weight: 0.6, fillColor: '#bbb', fillOpacity: 0.6 },
       onEachFeature: (f, l) => l.on('click', (e) => { L.DomEvent.stop(e); showBuilding(f, l); }),
     }).addTo(map);
@@ -170,7 +196,7 @@
     detailLayers.push(lsl);
     $('list-count').textContent = '(' + lst.length + ')';
     $('listings').innerHTML = lst.length
-      ? '<ol>' + lst.sort((a, b) => (a.properties.price_brl || 9e12) - (b.properties.price_brl || 9e12)).slice(0, 25).map((f) => '<li>' + listingLine(f.properties) + '</li>').join('') + '</ol>'
+      ? lst.sort((a, b) => (b.properties.opportunity - a.properties.opportunity) || ((a.properties.price_m2 || 9e12) - (b.properties.price_m2 || 9e12))).slice(0, 25).map((f) => listingCard(f.properties)).join('')
       : '<p class="muted">No collected agency listings here yet. Run the listing collector, or use the portal links below.</p>';
     const portalLinks = (hood && D.hoods.hoods[hood]) || D.hoods.town_links;
     $('portals').innerHTML = (hood ? '<p class="muted">Neighbourhood: ' + hood + '</p>' : '') +
@@ -222,7 +248,7 @@
     }));
     $('selected').innerHTML = 'Click a building or hexagon.';
     $('selected').classList.add('muted');
-    $('zoning-panel').hidden = true;
+    ['zoning-panel', 'prices-panel', 'growth-panel'].forEach((id) => { $(id).hidden = true; });
     $('detail-panel').hidden = false;
   }
 
@@ -232,7 +258,7 @@
     const c = ring.reduce((a, q) => [a[0] + q[0] / ring.length, a[1] + q[1] / ring.length], [0, 0]);
     $('selected').innerHTML = '<b>' + (p.candidate ? 'Candidate house' : 'Building') + '</b>' + rows([
       ['Footprint', fmt(p.area_m2) + ' m²'], ['Floors', p.floors ? fmt(p.floors) : 'unknown'],
-      ['Open land in 30 m around', fmt(p.open_around * 100) + '%'], ['Hexagon score', p.zone_score ?? 'n/a'], ['Footprint source', p.source || 'n/a'],
+      ['Open land in 30 m around', fmt(p.open_around * 100) + '%'], ['Small house on open land (redevelopment)', p.redevelop ? 'yes' : 'no'], ['Hexagon score', p.zone_score ?? 'n/a'], ['Footprint source', p.source || 'n/a'],
     ]) + ((listingsByBuilding[p._i] || []).map((q) => '<p>' + listingLine(q) + '</p>').join('')) +
       '<p>' + links(c) + '</p><p class="muted">Year built, amenities and owner need the town property register or a registry certificate.</p>';
     $('selected').classList.remove('muted');
@@ -245,5 +271,88 @@
     map.fitBounds(hexLayer.getBounds());
     $('detail-panel').hidden = true;
     $('zoning-panel').hidden = false;
+  });
+
+  // ---------- tabs ----------
+  document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
+    if (zone) $('back').click();
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    ['zoning-panel', 'prices-panel', 'growth-panel'].forEach((id) => { $(id).hidden = id !== b.dataset.tab; });
+    $('detail-panel').hidden = true;
+  }));
+  $('back').addEventListener('click', () => {
+    const active = document.querySelector('#tabs button.on').dataset.tab;
+    ['zoning-panel', 'prices-panel', 'growth-panel'].forEach((id) => { $(id).hidden = id !== active; });
+  });
+
+  // ---------- prices panel ----------
+  const V = D.valuation;
+  const VL = D.valuation_listings || [];
+  const byUrl = {};
+  D.listings.features.forEach((f) => { byUrl[f.properties.url] = f; });
+  let pickType = 'land';
+  const TYPES = { land: 'Land', house: 'Houses', apartment: 'Apartments' };
+  $('f-city-label').textContent = cfg.town + ' only';
+  if (V) $('k-sd').textContent = V.opportunity_sd;
+  const opps = VL.filter((q) => q.opportunity).length;
+  $('opp-badge').textContent = opps ? String(opps) : '';
+  const money = (v) => v == null ? 'n/a' : 'R$ ' + Math.round(v).toLocaleString('pt-BR');
+  function kpi(label, value) { return '<div class="kpi"><b>' + value + '</b><span>' + label + '</span></div>'; }
+  function renderPrices() {
+    $('type-pick').innerHTML = Object.entries(TYPES).map(([k, l]) => '<button data-t="' + k + '" class="' + (k === pickType ? 'on' : '') + '">' + l + '</button>').join('');
+    $('type-pick').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { pickType = b.dataset.t; renderPrices(); }));
+    const c = V && V.stats.city[pickType] || {}, r = V && V.stats.region[pickType] || {};
+    const minN = V ? V.min_sample : 5;
+    const med = (s) => s.n >= minN ? money(s.median) + '/m²' : (s.n ? 'only ' + s.n + ' listings' : 'no data');
+    const sd = (s) => s.n >= minN && s.sd ? '± ' + money(s.sd) : 'n/a';
+    const tr = c.trend ? pct(c.trend.change) + ' (' + c.trend.from + ' → ' + c.trend.to + ')' : 'not enough history yet';
+    $('kpis').innerHTML = kpi('median in ' + cfg.town, med(c)) + kpi('1 SD in ' + cfg.town, sd(c)) +
+      kpi('median in the region', med(r)) + kpi('1 SD in the region', sd(r)) +
+      kpi('purchase opportunities (' + TYPES[pickType].toLowerCase() + ')', VL.filter((q) => q.type === pickType && q.opportunity).length) + kpi('price trend in ' + cfg.town, tr);
+    const av = V ? V.availability : {};
+    const yes = (b) => b ? '✅' : '❌';
+    $('avail').innerHTML = '<span>' + yes(av.price_history) + ' Price history</span><span>' + yes(av.development_history) + ' Development history</span><span>' + yes(av.construction_year) + ' Construction year</span>' +
+      (V ? '<div class="muted">Region: ' + V.region.join(', ') + '. ' + V.counts.listings_region + ' listings, ' + V.counts.with_price_m2 + ' with price per m².</div>' : '');
+    let rows = VL.filter((q) => q.type === pickType);
+    if ($('f-opp').checked) rows = rows.filter((q) => q.opportunity);
+    if ($('f-pot').checked) rows = rows.filter((q) => q.potential_future);
+    if ($('f-city').checked) rows = rows.filter((q) => q.town === cfg.town);
+    rows.sort((a, b) => (b.opportunity - a.opportunity) || ((a.z_city ?? a.z_region ?? 9) - (b.z_city ?? b.z_region ?? 9)));
+    if (!VL.length) {
+      $('price-list').innerHTML = '<div class="empty"><b>No prices collected yet.</b><br>From your own computer run<br><code>python -m pipeline.run prices</code><br>then reopen this page. See the README, section "Run the price analysis".</div>';
+    } else {
+      $('price-list').innerHTML = (rows.length ? '' : '<p class="muted">No listing matches these filters.</p>') +
+        rows.slice(0, 60).map((q, i) => '<div data-i="' + i + '">' + listingCard(q) + '</div>').join('') + (rows.length > 60 ? '<p class="muted">' + (rows.length - 60) + ' more in output/valuation_listings.csv</p>' : '');
+      $('price-list').querySelectorAll('[data-i]').forEach((el) => el.addEventListener('click', (e) => {
+        if (e.target.tagName === 'A') return;
+        const f = byUrl[rows[+el.dataset.i].url];
+        if (f && f.properties.placed === 'exact') map.setView([f.geometry.coordinates[1], f.geometry.coordinates[0]], 17);
+        else if (f && f.properties.h3) { const h = D.grid.features.find((g) => g.properties.h3 === f.properties.h3); if (h) map.setView([h.properties._c[1], h.properties._c[0]], 16); }
+      }));
+    }
+    const bench = (V && V.benchmarks) || [];
+    $('bench').innerHTML = bench.length ? bench.map((b) => '<p class="muted">FipeZap ' + b.period + ', apartments, asking price (<a target="_blank" rel="noopener" href="' + b.source + '">source</a>)</p>' +
+      rows_(Object.entries(b.price_m2_brl).map(([t, v]) => [t, money(v) + '/m²' + (b.change_12m && b.change_12m[t] != null ? ' &middot; ' + pct(b.change_12m[t]) + ' in 12 months' : '')]))).join('') : '<p class="muted">No benchmarks.</p>';
+  }
+  const rows_ = rows;
+  ['f-opp', 'f-pot', 'f-city'].forEach((id) => $(id).addEventListener('change', renderPrices));
+  renderPrices();
+
+  // ---------- development panel ----------
+  const potentials = D.grid.features.filter((f) => f.properties.potential_future);
+  const withHist = D.grid.features.filter((f) => f.properties.development_history).length;
+  const blds = D.buildings.features.filter((f) => f.properties.redevelop).length;
+  $('growth-kpis').innerHTML = kpi('hexagons with potential', potentials.length + ' of ' + D.grid.features.length) +
+    kpi('small houses on open land', blds) + kpi('hexagons with census history', withHist) +
+    kpi('households growth, median hexagon', V && V.household_growth_median != null ? pct(V.household_growth_median) : 'n/a');
+  const topPot = potentials.slice().sort((a, b) => (score(b.properties) ?? -1) - (score(a.properties) ?? -1)).slice(0, 10);
+  $('potential-list').innerHTML = topPot.map((f, i) => '<li data-i="' + i + '">' + (f.properties.land_use === 'empty' ? 'Empty land' : 'Under-built') +
+    ', score ' + (score(f.properties) ?? 'fails filters') + (f.properties.hh_growth != null ? ', households ' + pct(f.properties.hh_growth) : '') + '</li>').join('') || '<li class="muted">None found.</li>';
+  $('potential-list').querySelectorAll('li[data-i]').forEach((li) => li.addEventListener('click', () => openZone(topPot[+li.dataset.i].properties)));
+  const togglePot = () => { if ($('show-potential').checked) potentialLayer.addTo(map); else map.removeLayer(potentialLayer); };
+  $('show-potential').addEventListener('change', togglePot);
+  document.querySelector('#tabs button[data-tab="growth-panel"]').addEventListener('click', () => {
+    $('show-potential').checked = true; togglePot();
+    if (potentials.length) map.fitBounds(potentialLayer.getBounds().pad(0.1));
   });
 })();

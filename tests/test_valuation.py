@@ -105,3 +105,16 @@ def test_chavesnamao_markdown_parse():
     assert recs[0]["price_brl"] == 690000 and recs[0]["area_m2"] == 450
     assert recs[1]["price_brl"] == 1250000 and recs[1]["area_m2"] == 360 and recs[1]["area_min_m2"] == 120
     assert recs[1]["bedrooms"] == 3
+
+
+def test_chavesnamao_structured_parse():
+    sc = {"pagination": {"page": 1, "totalPages": 9},
+          "results": [{"id": "1", "title": "Terreno no Bombas", "transaction": "venda", "propertyType": "Terreno / Lote",
+                       "url": "https://www.chavesnamao.com.br/imovel/terreno-a-venda-sc-bombinhas-bombas-RS172712/id-1/",
+                       "priceBRL": 172712, "areaM2": 364,
+                       "location": {"city": "Bombinhas", "state": "SC", "neighborhood": "Bombas"}}]}
+    recs = chavesnamao.from_structured(sc)
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["price_brl"] == 172712 and r["area_m2"] == 364
+    assert r["city"] == "Bombinhas" and r["state"] == "SC" and r["neighbourhood"] == "Bombas"

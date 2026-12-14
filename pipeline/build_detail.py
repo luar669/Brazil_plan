@@ -67,14 +67,13 @@ def main(cfg_path="config/pilot.yaml"):
         (bld["area_m2"].between(40, 400))
         & (bld["floors"].fillna(1) <= 2)
         & (bld["open_around"] >= 0.8)
-        & bld["zone_score"].notna()
-    )
+    )  # the site shows a candidate only while its hexagon passes the current filters
     keep = ["h3", "area_m2", "floors", "open_around", "source", "candidate", "zone_score", "geometry"]
     bld[keep].to_crs(WGS).to_file(OUT / "buildings.geojson", driver="GeoJSON")
     print(f"  {len(bld)} buildings, {int(bld['candidate'].sum())} candidate houses")
 
     print("open land")
-    passing = grid[grid["passes"]]
+    passing = grid  # every hexagon: the site filters open land by the current distance and elevation
     cells = set()
     for c in passing["h3"]:
         cells |= set(h3.cell_to_children(c, OPEN_RES))
@@ -91,7 +90,8 @@ def main(cfg_path="config/pilot.yaml"):
     pts["parent"] = [h3.cell_to_parent(c, cfg["grid"]["h3_resolution"]) for c in pts["cell"]]
     pts = pts.merge(passing[["h3", "score"]], left_on="parent", right_on="h3", how="left")
     # open land: no footprint within 15 m, inside the elevation band; a building within 150 m suggests road and power access
-    ok = (pts["dist_building_m"] >= 15) & pts["elevation_m"].between(max(hf["min_elevation_m"], 2), hf["max_elevation_m"])
+    top = cfg["grid"].get("analysis_max_elevation_m", hf["max_elevation_m"])
+    ok = (pts["dist_building_m"] >= 15) & pts["elevation_m"].between(2, top)
     pts = pts[ok].copy()
     pts["access"] = np.where(pts["dist_building_m"] <= 150, 1, 0)
     pts["weight"] = (pts["score"] / 100 * (0.5 + 0.5 * pts["access"])).round(2)

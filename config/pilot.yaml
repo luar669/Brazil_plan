@@ -3,13 +3,17 @@ town:
   name: Governador Celso Ramos
   ibge_code: 4206009
   # lon_min, lat_min, lon_max, lat_max (town plus a margin)
-  bbox: [-48.70, -27.45, -48.48, -27.22]
+  bbox: [-48.70, -27.47, -48.48, -27.22]   # down to -27.47 so Caieira do Norte and Praia do Antenor are covered
   # wider box for hospitals, shops and restaurants that may sit in nearby towns
   services_bbox: [-48.85, -27.70, -48.40, -27.10]
 
 grid:
   h3_resolution: 10        # about 15,000 m2 per hexagon
+  # The grid covers more than the filters below, so the site's filter sliders can widen the search live.
+  analysis_distance_m: 1500     # hexagons up to this far from the sea (the site's distance slider goes up to here)
+  analysis_max_elevation_m: 150 # top of the site's elevation slider
 
+# Default filters. They can be changed live on the site (Zones tab > Filters) within the grid limits above.
 hard_filters:
   max_distance_to_sea_m: 500
   min_elevation_m: 1        # Copernicus marks water as 0 m, so 0 would let the sea and tidal flats in

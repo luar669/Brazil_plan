@@ -60,6 +60,9 @@ def robust_stats(values):
         "median": float(np.median(keep)), "sd": float(np.std(keep, ddof=1)) if len(keep) > 1 else None,
         "mean": float(np.mean(keep)), "p25": float(np.percentile(keep, 25)), "p75": float(np.percentile(keep, 75)),
         "fence_low": float(math.exp(lo)), "fence_high": float(math.exp(hi)),
+        # on the log scale, so "1 sd below" is a fixed percentage below the median even when prices are skewed
+        "log_median": float(np.median(np.log(keep))),
+        "log_sd": float(np.std(np.log(keep), ddof=1)) if len(keep) > 1 else None,
     }
 
 
@@ -73,6 +76,8 @@ def price_m2(row):
         basis = "built area"
     else:
         area, basis = a, "lot area" if row.get("type") in ("land", "house") else "area"
+        if row.get("type") == "house" and row.get("source") == "chavesnamao":
+            basis = "built area"  # the portal's single area field is the house's built area in most listings
     if not area or area < 15:
         return None, None
     return p / area, basis
@@ -188,20 +193,28 @@ def main(cfg_path="config/pilot.yaml"):
             cur[c] = np.nan
 
     stats = {"city": {}, "region": {}}
-    for typ in vcfg.get("types", ["land", "house", "apartment"]):
-        stats["city"][typ] = robust_stats(cur.loc[(cur["type"] == typ) & (cur["town"] == town), "price_m2"])
+    types = vcfg.get("types", ["land", "house", "apartment"])
+    by_town_stats = {t: {typ: robust_stats(cur.loc[(cur["type"] == typ) & (cur["town"] == t), "price_m2"]) for typ in types}
+                     for t in region}
+    for typ in types:
+        stats["city"][typ] = dict(by_town_stats.get(town, {}).get(typ) or
+                                  robust_stats(cur.loc[(cur["type"] == typ) & (cur["town"] == town), "price_m2"]))
         stats["region"][typ] = robust_stats(cur.loc[cur["type"] == typ, "price_m2"])
         stats["city"][typ]["trend"] = trend(cur, town, typ)
-    by_town = {t: {typ: robust_stats(cur.loc[(cur["type"] == typ) & (cur["town"] == t), "price_m2"]).get("median")
-                   for typ in vcfg.get("types", [])} for t in region}
+    by_town = {t: {typ: by_town_stats[t][typ].get("median") for typ in types} for t in region}
+    log_scale = vcfg.get("opportunity_scale", "log") == "log"
 
     def compare(row, scope):
-        s = stats[scope].get(row["type"]) or {}
+        # "city" means the listing's own town; "region" means all five towns together
+        s = (by_town_stats.get(row["town"], {}) if scope == "city" else stats[scope]).get(row["type"]) or {}
         if pd.isna(row["price_m2"]) or s.get("n", 0) < n_min or not s.get("sd"):
             return pd.Series([None, None, None])
         if row["price_m2"] < s["fence_low"] or row["price_m2"] > s["fence_high"]:
             return pd.Series([None, None, "check data"])
-        z = (row["price_m2"] - s["median"]) / s["sd"]
+        if log_scale and s.get("log_sd"):
+            z = (math.log(row["price_m2"]) - s["log_median"]) / s["log_sd"]
+        else:
+            z = (row["price_m2"] - s["median"]) / s["sd"]
         return pd.Series([z, row["price_m2"] / s["median"] - 1, None])
 
     if len(cur):
@@ -259,6 +272,7 @@ def main(cfg_path="config/pilot.yaml"):
     summary = {
         "built": dt.date.today().isoformat(), "town": town, "region": region,
         "region_name": cfg.get("region", {}).get("name"), "opportunity_sd": k_sd, "min_sample": n_min,
+        "opportunity_scale": "log" if log_scale else "linear", "stats_by_town": by_town_stats,
         "stats": stats, "median_by_town": by_town,
         "counts": {
             "listings_region": int(len(cur)), "listings_city": int((cur["town"] == town).sum()),

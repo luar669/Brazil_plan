@@ -42,6 +42,7 @@ region:
 valuation:
   min_sample: 5            # fewer comparable listings than this: no median, no flag
   opportunity_sd: 1.0      # flag when price per m² is at least this many standard deviations below the median
+  opportunity_scale: log   # log: sd of log price per m² (prices are skewed, so a plain sd can exceed the median); linear: plain R$/m²
   # land, house and apartment are compared only with listings of the same type
   types: [land, house, apartment]
 

@@ -7,6 +7,8 @@ Outputs:
 - market/agency_sites.csv       agency websites to feed the listing collector (pipeline.listings)
 The market/ files are small and kept in git, so the listing collector can run without the 1 GB of raw data.
 """
+from __future__ import annotations
+
 import json
 import re
 import sys

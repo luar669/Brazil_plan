@@ -88,7 +88,7 @@
     return '<div class="card' + (q.opportunity ? ' opp' : '') + '"><div class="top"><a target="_blank" rel="noopener" href="' + q.url + '">' + kind + (q.town && q.town !== cfg.town ? ', ' + q.town : '') +
       (q.neighbourhood || q.hood ? ', ' + (q.neighbourhood || q.hood) : '') + '</a><span class="pm2">' + (q.price_m2 ? 'R$ ' + Math.round(q.price_m2).toLocaleString('pt-BR') + '/m²' : 'no R$/m²') + '</span></div>' +
       '<div class="muted">' + brl(q.price_brl) + (q.area_m2 ? ', ' + Math.round(q.area_m2).toLocaleString('pt-BR') + ' m²' + (q.price_m2_basis ? ' (' + q.price_m2_basis + ')' : '') : '') + ' &middot; ' + (q.agency || q.source || '') + '</div>' +
-      '<div>' + [vs(q.vs_city_median, q.z_city, 'city'), vs(q.vs_region_median, q.z_region, 'region')].filter(Boolean).join('<br>') + '</div>' + tags.join('') + '</div>';
+      '<div>' + [vs(q.vs_city_median, q.z_city, 'own town'), vs(q.vs_region_median, q.z_region, 'region')].filter(Boolean).join('<br>') + '</div>' + tags.join('') + '</div>';
   }
   function hexStyle(f) {
     const inZone = zone && zone.has(f.properties.h3);
@@ -323,7 +323,9 @@
     const c = V && V.stats.city[pickType] || {}, r = V && V.stats.region[pickType] || {};
     const minN = V ? V.min_sample : 5;
     const med = (s) => s.n >= minN ? money(s.median) + '/m²' : (s.n ? 'only ' + s.n + ' listings' : 'no data');
-    const sd = (s) => s.n >= minN && s.sd ? '± ' + money(s.sd) : 'n/a';
+    const logSd = V && V.opportunity_scale === 'log';
+    const sd = (s) => !(s.n >= minN && s.sd) ? 'n/a' :
+      (logSd && s.log_sd ? '−' + Math.round((1 - Math.exp(-s.log_sd)) * 100) + '% / +' + Math.round((Math.exp(s.log_sd) - 1) * 100) + '%' : '± ' + money(s.sd));
     const tr = c.trend ? pct(c.trend.change) + ' (' + c.trend.from + ' → ' + c.trend.to + ')' : 'not enough history yet';
     $('kpis').innerHTML = kpi('median in ' + cfg.town, med(c)) + kpi('1 SD in ' + cfg.town, sd(c)) +
       kpi('median in the region', med(r)) + kpi('1 SD in the region', sd(r)) +

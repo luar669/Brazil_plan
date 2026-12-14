@@ -7,8 +7,8 @@ Why this source is allowed (checked 2026-12-13, re-checked on every run):
   `/api/mcp/` instead of crawling. We use the MCP tool `search_realty_listings` and fall back to the search URL.
 - We only read listings for a personal price analysis (ai-input), never to train a model (ai-train=no).
 
-Each query returns up to 15 listings, so we ask one query per town, property type and (for the pilot town)
-neighbourhood, with a pause of at least 2 seconds between calls.
+Each call returns 15 listings; we ask with structured filters (city, state, property type) and page through the
+results (at most 20 pages), with a pause of at least 2 seconds between calls.
 """
 import json
 import re
@@ -90,25 +90,35 @@ class Client:
         if "search_realty_listings" not in names:
             raise RuntimeError(f"search_realty_listings not offered (tools: {names})")
 
-    def search(self, query):
-        """Returns (records, raw_text). Tries MCP first, then the plain search URL."""
+    def search(self, query, filters=None, page=1):
+        """Returns (records, pagination). Tries MCP (structured filters) first, then the plain search URL."""
         if self.mcp_ok:
             try:
                 if self.session is None:
                     self.start()
-                res = self._rpc("tools/call", {"name": "search_realty_listings", "arguments": {"query": query}}) or {}
-                recs = from_structured(res.get("structuredContent"))
+                args = {"query": query, "page": page}
+                if filters:
+                    args["filters"] = filters
+                res = self._rpc("tools/call", {"name": "search_realty_listings", "arguments": args}) or {}
+                sc = res.get("structuredContent") or {}
+                if sc.get("isError"):
+                    raise LookupError(sc.get("message") or "search refused")
+                recs = from_structured(sc)
                 text = "\n".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
                 if not recs:
                     recs = from_text(text)
-                return recs, text
+                return recs, sc.get("pagination") or {}
+            except LookupError:
+                raise
             except Exception as e:  # MCP not usable from here: fall back for the rest of the run
                 print(f"  chavesnamao MCP unavailable ({e}); using the search URL")
                 self.mcp_ok = False
+        if page > 1:
+            return [], {}
         self._wait()
         req = urllib.request.Request(SEARCH + up.quote(query), headers={"User-Agent": self.agent, "Accept": "text/markdown, text/plain"})
         text = urllib.request.urlopen(req, timeout=40).read().decode("utf-8", "replace")
-        return from_text(text), text
+        return from_text(text), {}
 
 
 # ---------------------------------------------------------------- parsing
@@ -142,7 +152,11 @@ def from_structured(data):
     """Read listings from MCP structuredContent, whatever the list is called."""
     if not data:
         return []
-    items = data if isinstance(data, list) else next((v for v in data.values() if isinstance(v, list)), [])
+    if isinstance(data, list):
+        items = data
+    else:
+        items = data.get("results") if isinstance(data.get("results"), list) else \
+            next((v for v in data.values() if isinstance(v, list)), [])
     out = []
     for it in items:
         if not isinstance(it, dict):
@@ -152,11 +166,14 @@ def from_structured(data):
         out.append({
             "url": _pick(it, "url", "link"),
             "title": _pick(it, "title", "titulo") or "",
-            "price_brl": _num(_pick(it, "price", "preco", "valor")),
-            "area_m2": _num(_pick(it, "area", "totalarea", "area_total", "usefularea", "area_util")),
+            "price_brl": _num(_pick(it, "pricebrl", "price", "preco", "valor")),
+            "area_m2": _num(_pick(it, "aream2", "area", "totalarea", "area_total", "usefularea", "area_util")),
             "bedrooms": _num(_pick(it, "bedrooms", "quartos", "dormitorios")),
             "location": loc_text,
             "neighbourhood": (loc.get("neighborhood") or loc.get("bairro")) if isinstance(loc, dict) else None,
+            "city": (loc.get("city") or loc.get("cidade")) if isinstance(loc, dict) else None,
+            "state": (loc.get("state") or loc.get("uf")) if isinstance(loc, dict) else None,
+            "property_type": _pick(it, "propertytype", "tipo"),
             "lat": _num(_pick(it, "lat", "latitude")),
             "lon": _num(_pick(it, "lng", "lon", "longitude")),
         })
@@ -190,8 +207,21 @@ def from_text(text):
     return list({r["url"]: r for r in out}.values())
 
 
+def _norm(t):
+    import unicodedata
+    return unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower().strip()
+
+
+MAX_PAGES = 20  # the API serves at most 20 pages of 15
+
+
 def collect(agent, towns, uf, hoods_by_town):
-    """Yield listing records for every town, type and (where given) neighbourhood."""
+    """Yield listing records for every town and property type, page by page, using the API's structured filters.
+
+    A town/type with more than MAX_PAGES pages is also searched by neighbourhood (where we know them) so the
+    cap does not hide listings. Results whose city is not the town asked for are dropped (the API can match
+    another state's city of the same name, e.g. Palmas/TO for the beach of Palmas).
+    """
     c = Client(agent)
     try:
         signal_ok, mcp_ok, search_ok = c.allowed()
@@ -202,20 +232,47 @@ def collect(agent, towns, uf, hoods_by_town):
         print("  chavesnamao: robots.txt no longer allows agent searches; skipped")
         return
     c.mcp_ok = mcp_ok
-    for town in towns:
-        places = [None] + list(hoods_by_town.get(town, []))
-        for typ, word in TYPES.items():
-            for hood in places:
-                q = f"{word} à venda em {hood + ', ' if hood else ''}{town} {uf}"
-                try:
-                    recs, _ = c.search(q)
-                except Exception as e:
-                    print(f"  chavesnamao: '{q}' failed ({e})")
+    seen = set()
+
+    def run(town, typ, word, hood=None):
+        filters = {"transaction": "venda", "propertyType": word, "city": town, "state": uf}
+        if hood:
+            filters["neighborhood"] = hood
+        q = f"{word} à venda em {hood + ', ' if hood else ''}{town} {uf}"
+        page, pages, kept, dropped = 1, 1, 0, 0
+        while page <= min(pages, MAX_PAGES):
+            try:
+                recs, pg = c.search(q, filters, page)
+            except LookupError as e:
+                print(f"  chavesnamao: '{q}' refused ({e})")
+                break
+            except Exception as e:
+                print(f"  chavesnamao: '{q}' p{page} failed ({e})")
+                break
+            pages = int(pg.get("totalPages") or 1)
+            for r in recs:
+                if r.get("city") and (_norm(r["city"]) != _norm(town) or (r.get("state") or uf).upper() != uf):
+                    dropped += 1
                     continue
-                for r in recs:
-                    r.update({"source": "chavesnamao", "agency": "Chaves na Mão", "town": town, "type": typ,
-                              "purpose": "sale", "status": "listed"})
-                    if hood and not r.get("neighbourhood"):
-                        r["neighbourhood"] = hood
-                    yield r
-                print(f"  chavesnamao: {q}: {len(recs)}")
+                if r["url"] in seen:
+                    continue
+                seen.add(r["url"])
+                r.update({"source": "chavesnamao", "agency": "Chaves na Mão", "town": town, "type": typ,
+                          "purpose": "sale", "status": "listed"})
+                if hood and not r.get("neighbourhood"):
+                    r["neighbourhood"] = hood
+                kept += 1
+                yield r
+            if not recs:
+                break
+            page += 1
+        print(f"  chavesnamao: {q}: {kept} kept, {dropped} other-city dropped, {pages} page(s)")
+        return pages
+
+    for town in towns:
+        for typ, word in TYPES.items():
+            gen = run(town, typ, word)
+            pages = yield from gen
+            if pages and pages > MAX_PAGES:
+                for hood in hoods_by_town.get(town, []):
+                    yield from run(town, typ, word, hood)

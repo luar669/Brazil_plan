@@ -52,7 +52,7 @@ def workspace(tmp_path, monkeypatch):
     gpd.GeoDataFrame({"url": ["u6", "u0"], "type": ["land", "land"], "h3": ["a", "b"]},
                      geometry=[Point(-48.595, -27.295), Point(-48.585, -27.295)], crs="EPSG:4326").to_file("output/listings.geojson", driver="GeoJSON")
     cfg = {"town": {"name": "Town"}, "region": {"towns": ["Town", "Other"]}, "hard_filters": {"min_elevation_m": 1},
-           "valuation": {"min_sample": 5, "opportunity_sd": 1.0, "types": ["land"]}, "development": {}}
+           "valuation": {"min_sample": 5, "opportunity_sd": 1.0, "opportunity_scale": "linear", "types": ["land"]}, "development": {}}
     (tmp_path / "cfg.yaml").write_text(yaml.safe_dump(cfg))
     return tmp_path
 
@@ -73,6 +73,22 @@ def test_flags_one_sd_below_median(workspace):
     assert bool(pot.loc["a", "potential_future"]) and not bool(pot.loc["b", "potential_future"])
     lst = gpd.read_file("output/listings.geojson").set_index("url")
     assert bool(lst.loc["u6", "potential_future"])  # land is always a buildable lot
+
+
+def test_log_scale_and_own_town_median(workspace):
+    cfg = yaml.safe_load(open("cfg.yaml"))
+    cfg["valuation"]["opportunity_scale"] = "log"
+    open("cfg.yaml", "w").write(yaml.safe_dump(cfg))
+    valuation.main("cfg.yaml")
+    t = pd.read_csv("output/valuation_listings.csv").set_index("url")
+    # each town is compared with its own median: Other's cheapest lot is close to Other's median, not Town's
+    assert abs(t.loc["r2", "vs_city_median"]) < 1e-9
+    assert abs(t.loc["r0", "vs_city_median"] + 0.1) < 1e-9  # 900 vs Other's 1000, not +80% vs Town's 500
+    assert bool(t.loc["u6", "opportunity_city"])
+    # 300 vs a region median near 510 is about 40% below: more than 1 sd of log price, so flagged on the log scale
+    assert bool(t.loc["u6", "opportunity_region"])
+    s = json.loads(open("output/valuation.json").read())
+    assert s["opportunity_scale"] == "log" and s["stats_by_town"]["Other"]["land"]["median"] == 1000
 
 
 def test_too_few_comparables_no_flag(workspace):
@@ -105,3 +121,16 @@ def test_chavesnamao_markdown_parse():
     assert recs[0]["price_brl"] == 690000 and recs[0]["area_m2"] == 450
     assert recs[1]["price_brl"] == 1250000 and recs[1]["area_m2"] == 360 and recs[1]["area_min_m2"] == 120
     assert recs[1]["bedrooms"] == 3
+
+
+def test_chavesnamao_structured_parse():
+    sc = {"pagination": {"page": 1, "totalPages": 9},
+          "results": [{"id": "1", "title": "Terreno no Bombas", "transaction": "venda", "propertyType": "Terreno / Lote",
+                       "url": "https://www.chavesnamao.com.br/imovel/terreno-a-venda-sc-bombinhas-bombas-RS172712/id-1/",
+                       "priceBRL": 172712, "areaM2": 364,
+                       "location": {"city": "Bombinhas", "state": "SC", "neighborhood": "Bombas"}}]}
+    recs = chavesnamao.from_structured(sc)
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["price_brl"] == 172712 and r["area_m2"] == 364
+    assert r["city"] == "Bombinhas" and r["state"] == "SC" and r["neighbourhood"] == "Bombas"

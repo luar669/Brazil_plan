@@ -1,12 +1,17 @@
 # Brazil plan: coastal property finder
 
 Personal tool to find lots and houses worth inspecting on the low-density coast of Santa Catarina,
-using Brazilian open data. Pilot town: **Governador Celso Ramos**.
+using Brazilian open data. Pilot town: **Governador Celso Ramos**, the whole coast including the southern shore on
+the Baía Norte (Caieira do Norte, Praia do Antenor).
 
 The site has three tabs:
 
-- **Zones**: hexagons within 500 m of the sea, scored 0 to 100 on elevation, open land, utilities, roads, services
-  and low risk of densification. Double-click a hexagon for the detail view.
+- **Zones**: hexagons near the sea, scored 0 to 100 on elevation, open land, utilities, roads, services
+  and low risk of densification. Double-click a hexagon for the detail view. **Filters** (open by default) change
+  the search live: distance from the sea (up to 1,500 m), minimum and maximum elevation (up to 150 m) and the
+  maximum built share. The defaults come from `hard_filters` in `config/pilot.yaml`; the slider limits from
+  `grid.analysis_distance_m` and `grid.analysis_max_elevation_m`. Rerun `python -m pipeline.run setup` after
+  changing the limits.
 - **Prices**: asking price per m² of every listing, compared with the **city median** and the **region median** for
   the same type (land, house, apartment). A listing at least **1 standard deviation below** either median is
   flagged as a **purchase opportunity**.

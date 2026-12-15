@@ -16,7 +16,8 @@
     <nav id="tabs"><button data-tab="zoning-panel" class="on">Zones</button><button data-tab="prices-panel">Prices <span id="opp-badge"></span></button><button data-tab="growth-panel">Development</button></nav>
     <div id="zoning-panel">
       <h1 id="town-name"></h1>
-      <p class="muted">Hexagons within <span id="maxd"></span> m of the sea, coloured by score. Grey hexagons fail a hard filter. <b>Double-click a hexagon</b> to open the detail view of that zone.</p>
+      <p class="muted">Hexagons within <span id="maxd"></span> m of the sea, coloured by score. Grey hexagons fail a filter. <b>Double-click a hexagon</b> to open the detail view of that zone.</p>
+      <details id="filters-box" open><summary>Filters <span class="muted" id="pass-count"></span></summary><div id="filters"></div><button id="reset-filters" class="small-btn">Reset to defaults</button></details>
       <div class="legend"><span style="background:#d7301f"></span><span style="background:#fc8d59"></span><span style="background:#fdcc8a"></span><span style="background:#a6d96a"></span><span style="background:#1a9641"></span><em class="muted">low to high score</em></div>
       <h2>Top zones</h2>
       <ol id="top-zones"></ol>

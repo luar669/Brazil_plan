@@ -35,7 +35,7 @@ def clean(v):
     return v
 
 
-def round_coords(obj, nd=6):
+def round_coords(obj, nd=5):  # 5 decimals = about 1 m
     if isinstance(obj, list):
         return [round_coords(o, nd) for o in obj]
     if isinstance(obj, float):
@@ -70,6 +70,9 @@ def main(cfg_path="config/pilot.yaml"):
     write_js("config", {
         "town": cfg["town"]["name"],
         "max_distance_to_sea_m": cfg["hard_filters"]["max_distance_to_sea_m"],
+        "filters": cfg["hard_filters"],
+        "filter_limits": {"max_distance_to_sea_m": cfg["grid"].get("analysis_distance_m", cfg["hard_filters"]["max_distance_to_sea_m"]),
+                          "max_elevation_m": cfg["grid"].get("analysis_max_elevation_m", cfg["hard_filters"]["max_elevation_m"])},
         "weights": cfg["weights"],
         "labels": LABELS,
         "sources": "IBGE BC25 and Census 2022, Copernicus DEM, Overture Maps (OSM, Google, Microsoft)",
@@ -85,7 +88,14 @@ def main(cfg_path="config/pilot.yaml"):
     write_js("grid", slim(OUT / "grid.geojson", KEEP_GRID, extra))
     write_js("coast", slim(OUT / "coast.geojson"))
     write_js("buildings", slim(OUT / "buildings.geojson"))
-    write_js("openland", slim(OUT / "openland.geojson"))
+    # open land is the biggest layer: store it as compact rows [lat, lng, elevation, weight, hexagon number]
+    ol = json.loads((OUT / "openland.geojson").read_text())
+    hexes = sorted({f["properties"]["h3"] for f in ol["features"]})
+    hi = {h: i for i, h in enumerate(hexes)}
+    rows = [[round(f["geometry"]["coordinates"][1], 5), round(f["geometry"]["coordinates"][0], 5),
+             round(f["properties"]["elevation_m"] or 0), clean(f["properties"]["weight"]), hi[f["properties"]["h3"]]]
+            for f in ol["features"]]
+    write_js("openland", {"hex": hexes, "pts": rows})
     write_js("services", slim(OUT / "services.geojson"))
     write_js("agencies", slim(OUT / "agencies.geojson"))
     write_js("hoods", json.loads((Path("market") / "neighbourhoods.json").read_text()))

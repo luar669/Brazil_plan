@@ -16,10 +16,17 @@
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(dLng / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(h));
   }
+  // live filters (defaults from config/pilot.yaml hard_filters; limits from the grid's reach)
+  const FDEF = Object.assign({}, cfg.filters || { max_distance_to_sea_m: cfg.max_distance_to_sea_m, min_elevation_m: 1, max_elevation_m: 50, max_built_share: 0.5 });
+  const F = Object.assign({}, FDEF);
+  const LIM = cfg.filter_limits || { max_distance_to_sea_m: F.max_distance_to_sea_m, max_elevation_m: F.max_elevation_m };
+  function inReach(p) { return p.dist_sea_m <= F.max_distance_to_sea_m && p.elevation_m != null && p.elevation_m >= F.min_elevation_m && p.elevation_m <= F.max_elevation_m; }
+  function passes(p) { return inReach(p) && p.built_share <= F.max_built_share; }
+  function sub(p, k) { return k === 'elevation' ? Math.max(0, Math.min(1, (p.elevation_m || 0) / F.max_elevation_m)) : (p['s_' + k] || 0); }
   function score(p) {
-    if (!p.passes) return null;
+    if (!passes(p)) return null;
     let t = 0, w = 0;
-    for (const k in weights) { t += (p['s_' + k] || 0) * weights[k]; w += weights[k]; }
+    for (const k in weights) { t += sub(p, k) * weights[k]; w += weights[k]; }
     return w ? Math.round((t / w) * 100) : 0;
   }
   function colour(s) {
@@ -61,6 +68,10 @@
   }
 
   let zone = null; // set of h3 ids in the open zone
+  let ready = false; // set once every panel is built
+  const hexById = {};
+  D.grid.features.forEach((f) => { hexById[f.properties.h3] = f.properties; });
+  const isCand = (f) => f.properties.candidate && hexById[f.properties.h3] && passes(hexById[f.properties.h3]);
   D.buildings.features.forEach((f, i) => { f.properties._i = i; });
   const listingsByBuilding = {};
   for (const f of D.listings.features) {
@@ -96,7 +107,8 @@
       color: inZone ? '#111' : '#333',
       weight: inZone ? 1.2 : 0.3,
       fillColor: colour(score(f.properties)),
-      fillOpacity: zone ? (inZone ? 0.25 : 0.12) : 0.65,
+      fillOpacity: f.properties.dist_sea_m > F.max_distance_to_sea_m ? 0.04 : zone ? (inZone ? 0.25 : 0.12) : 0.65,
+      opacity: f.properties.dist_sea_m > F.max_distance_to_sea_m ? 0.15 : 1,
     };
   }
   const hexLayer = L.geoJSON(D.grid, {
@@ -108,10 +120,15 @@
     },
   }).addTo(map);
   const coastLayer = L.geoJSON(D.coast, { style: { color: '#1f78b4', weight: 2 }, interactive: false }).addTo(map);
-  const potentialLayer = L.geoJSON({ type: 'FeatureCollection', features: D.grid.features.filter((f) => f.properties.potential_future) }, {
+  const potentialLayer = L.geoJSON(null, {
     style: { color: '#7b3294', weight: 2, fill: true, fillColor: '#7b3294', fillOpacity: 0.12, dashArray: '4 3' },
     onEachFeature: (f, l) => { l.bindTooltip('Potential future property: ' + (f.properties.potential_reason || ''), { sticky: true }); l.on('click', () => showHex(f.properties)); l.on('dblclick', (e) => { L.DomEvent.stop(e); openZone(f.properties); }); },
   });
+  function refreshPotential() {
+    potentialLayer.clearLayers();
+    potentialLayer.addData({ type: 'FeatureCollection', features: D.grid.features.filter((f) => f.properties.potential_future && inReach(f.properties)) });
+  }
+  refreshPotential();
   function listingColour(q) { return q.check_data ? '#d7301f' : q.opportunity ? '#1a9641' : q.potential_future ? '#7b3294' : '#555'; }
   const priceLayer = L.layerGroup(D.listings.features.filter((f) => f.properties.placed === 'exact' && f.properties.purpose !== 'rent').map((f) =>
     L.circleMarker([f.geometry.coordinates[1], f.geometry.coordinates[0]], { radius: f.properties.opportunity ? 7 : 5, color: '#fff', weight: 1.5, fillColor: listingColour(f.properties), fillOpacity: 1 })
@@ -124,11 +141,38 @@
   L.control.layers({ Streets: streets, Satellite: satellite, 'Our map (offline)': ownMap }, { Hexagons: hexLayer, Coastline: coastLayer, 'Development potential': potentialLayer, 'Listings (by flag)': priceLayer }).addTo(map);
   map.fitBounds(hexLayer.getBounds());
 
-  function restyle() { hexLayer.setStyle(hexStyle); renderTopZones(); }
+  function restyle() {
+    hexLayer.setStyle(hexStyle); renderTopZones(); refreshPotential();
+    if (ready) renderGrowth();
+    const n = D.grid.features.filter((f) => passes(f.properties)).length;
+    $('pass-count').textContent = '(' + n + ' of ' + D.grid.features.length + ' hexagons pass)';
+    $('maxd').textContent = F.max_distance_to_sea_m;
+  }
 
   // ---------- zoning panel ----------
   $('town-name').textContent = cfg.town;
-  $('maxd').textContent = cfg.max_distance_to_sea_m;
+  $('maxd').textContent = F.max_distance_to_sea_m;
+  const FSPEC = [
+    ['max_distance_to_sea_m', 'Max distance from the sea', 100, LIM.max_distance_to_sea_m, 50, (v) => v + ' m'],
+    ['min_elevation_m', 'Min elevation', 0, 30, 1, (v) => v + ' m'],
+    ['max_elevation_m', 'Max elevation', 10, LIM.max_elevation_m, 5, (v) => v + ' m'],
+    ['max_built_share', 'Max built share of a hexagon', 0.1, 1, 0.05, (v) => Math.round(v * 100) + '%'],
+  ];
+  function renderFilters() {
+    $('filters').innerHTML = FSPEC.map(([k, l, mn, mx, st, f]) => '<label for="f_' + k + '">' + l + ': <b id="fv_' + k + '">' + f(F[k]) + '</b>' +
+      (F[k] !== FDEF[k] ? ' <span class="muted">(default ' + f(FDEF[k]) + ')</span>' : '') +
+      '<input id="f_' + k + '" type="range" min="' + mn + '" max="' + mx + '" step="' + st + '" value="' + F[k] + '"></label>').join('');
+    FSPEC.forEach(([k, , , , , f]) => $('f_' + k).addEventListener('input', (e) => {
+      F[k] = parseFloat(e.target.value);
+      if (k === 'min_elevation_m' && F.min_elevation_m > F.max_elevation_m) F.max_elevation_m = F.min_elevation_m;
+      if (k === 'max_elevation_m' && F.max_elevation_m < F.min_elevation_m) F.min_elevation_m = F.max_elevation_m;
+      $('fv_' + k).textContent = f(F[k]);
+      restyle();
+    }));
+    FSPEC.forEach(([k]) => $('f_' + k).addEventListener('change', renderFilters));
+  }
+  renderFilters();
+  $('reset-filters').addEventListener('click', () => { Object.assign(F, FDEF); renderFilters(); restyle(); });
   $('sources').textContent = 'Sources: ' + cfg.sources + '. Built ' + cfg.built + '.';
   const box = $('sliders');
   for (const k in LABELS) {
@@ -178,8 +222,10 @@
     map.fitBounds(bounds.pad(0.25));
 
     // heatmap of open, elevated land in the zone
-    const pts = D.openland.features.filter((f) => zone.has(f.properties.h3))
-      .map((f) => [f.geometry.coordinates[1], f.geometry.coordinates[0], f.properties.weight]);
+    const OH = D.openland.hex; // rows: [lat, lng, elevation, weight, hexagon number]
+    const pts = D.openland.pts.filter((r) => { const h = OH[r[4]]; return zone.has(h) && hexById[h] && passes(hexById[h])
+        && r[2] >= Math.max(F.min_elevation_m, 2) && r[2] <= F.max_elevation_m; })
+      .map((r) => [r[0], r[1], r[3]]);
     if (pts.length && L.heatLayer) {
       const heat = L.heatLayer(pts, { radius: 16, blur: 14, maxZoom: 17, max: 2.5, gradient: { 0.3: '#ffffb2', 0.6: '#fd8d3c', 1: '#bd0026' } }).addTo(map);
       detailLayers.push(heat);
@@ -188,7 +234,7 @@
     // buildings in and around the zone
     const blds = D.buildings.features.filter((f) => zone.has(f.properties.h3));
     const bl = L.geoJSON({ type: 'FeatureCollection', features: blds }, {
-      style: (f) => f.properties.candidate
+      style: (f) => isCand(f)
         ? { color: f.properties.redevelop ? '#7b3294' : '#e66101', weight: f.properties.redevelop ? 2.5 : 1.5, fillColor: '#fdb863', fillOpacity: 0.8 }
         : f.properties.redevelop ? { color: '#7b3294', weight: 2, fillColor: '#c2a5cf', fillOpacity: 0.8 }
         : { color: '#555', weight: 0.6, fillColor: '#bbb', fillOpacity: 0.6 },
@@ -231,7 +277,7 @@
 
     // panel
     const props = members.map((f) => f.properties);
-    const pass = props.filter((q) => q.passes);
+    const pass = props.filter((q) => passes(q));
     const avg = (k, arr = props) => arr.reduce((s, q) => s + (q[k] ?? 0), 0) / Math.max(arr.length, 1);
     const scores = pass.map(score);
     const elev = props.map((q) => q.elevation_m).filter((v) => v != null);
@@ -255,9 +301,9 @@
       ['Open-land points (heatmap)', pts.length],
     ]) + '<p>' + links(c) + '</p>';
 
-    const cands = blds.filter((f) => f.properties.candidate)
+    const cands = blds.filter(isCand)
       .sort((a, b) => b.properties.open_around - a.properties.open_around).slice(0, 15);
-    $('cand-count').textContent = '(' + blds.filter((f) => f.properties.candidate).length + ' of ' + blds.length + ' buildings)';
+    $('cand-count').textContent = '(' + blds.filter(isCand).length + ' of ' + blds.length + ' buildings)';
     $('cand-list').innerHTML = cands.map((f, i) => '<li data-i="' + i + '">' + fmt(f.properties.area_m2) + ' m² footprint, ' + fmt(f.properties.open_around * 100) + '% open around</li>').join('') || '<li class="muted">None in this zone.</li>';
     $('cand-list').querySelectorAll('li[data-i]').forEach((li) => li.addEventListener('click', () => {
       const f = cands[+li.dataset.i];
@@ -275,7 +321,7 @@
     const p = f.properties;
     const ring = f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates[0][0];
     const c = ring.reduce((a, q) => [a[0] + q[0] / ring.length, a[1] + q[1] / ring.length], [0, 0]);
-    $('selected').innerHTML = '<b>' + (p.candidate ? 'Candidate house' : 'Building') + '</b>' + rows([
+    $('selected').innerHTML = '<b>' + (isCand(f) ? 'Candidate house' : 'Building') + '</b>' + rows([
       ['Footprint', fmt(p.area_m2) + ' m²'], ['Floors', p.floors ? fmt(p.floors) : 'unknown'],
       ['Open land in 30 m around', fmt(p.open_around * 100) + '%'], ['Small house on open land (redevelopment)', p.redevelop ? 'yes' : 'no'], ['Hexagon score', p.zone_score ?? 'n/a'], ['Footprint source', p.source || 'n/a'],
     ]) + ((listingsByBuilding[p._i] || []).map((q) => '<p>' + listingLine(q) + '</p>').join('')) +
@@ -360,16 +406,22 @@
   renderPrices();
 
   // ---------- development panel ----------
-  const potentials = D.grid.features.filter((f) => f.properties.potential_future);
-  const withHist = D.grid.features.filter((f) => f.properties.development_history).length;
-  const blds = D.buildings.features.filter((f) => f.properties.redevelop).length;
-  $('growth-kpis').innerHTML = kpi('hexagons with potential', potentials.length + ' of ' + D.grid.features.length) +
-    kpi('small houses on open land', blds) + kpi('hexagons with census history', withHist) +
-    kpi('households growth, median hexagon', V && V.household_growth_median != null ? pct(V.household_growth_median) : 'n/a');
-  const topPot = potentials.slice().sort((a, b) => (score(b.properties) ?? -1) - (score(a.properties) ?? -1)).slice(0, 10);
-  $('potential-list').innerHTML = topPot.map((f, i) => '<li data-i="' + i + '">' + (f.properties.land_use === 'empty' ? 'Empty land' : 'Under-built') +
-    ', score ' + (score(f.properties) ?? 'fails filters') + (f.properties.hh_growth != null ? ', households ' + pct(f.properties.hh_growth) : '') + '</li>').join('') || '<li class="muted">None found.</li>';
-  $('potential-list').querySelectorAll('li[data-i]').forEach((li) => li.addEventListener('click', () => openZone(topPot[+li.dataset.i].properties)));
+  let potentials = [];
+  function renderGrowth() {
+    potentials = D.grid.features.filter((f) => f.properties.potential_future && inReach(f.properties));
+    const withHist = D.grid.features.filter((f) => f.properties.development_history && inReach(f.properties)).length;
+    const blds = D.buildings.features.filter((f) => f.properties.redevelop && hexById[f.properties.h3] && inReach(hexById[f.properties.h3])).length;
+    const inR = D.grid.features.filter((f) => inReach(f.properties)).length;
+    $('growth-kpis').innerHTML = kpi('hexagons with potential', potentials.length + ' of ' + inR) +
+      kpi('small houses on open land', blds) + kpi('hexagons with census history', withHist) +
+      kpi('households growth, median hexagon', V && V.household_growth_median != null ? pct(V.household_growth_median) : 'n/a');
+    const topPot = potentials.slice().sort((a, b) => (score(b.properties) ?? -1) - (score(a.properties) ?? -1)).slice(0, 10);
+    $('potential-list').innerHTML = topPot.map((f, i) => '<li data-i="' + i + '">' + (f.properties.land_use === 'empty' ? 'Empty land' : 'Under-built') +
+      ', score ' + (score(f.properties) ?? 'fails filters') + ', ' + fmt(f.properties.dist_sea_m) + ' m from sea' + (f.properties.hh_growth != null ? ', households ' + pct(f.properties.hh_growth) : '') + '</li>').join('') || '<li class="muted">None within the current filters.</li>';
+    $('potential-list').querySelectorAll('li[data-i]').forEach((li) => li.addEventListener('click', () => openZone(topPot[+li.dataset.i].properties)));
+  }
+  ready = true;
+  restyle();
   const togglePot = () => { if ($('show-potential').checked) potentialLayer.addTo(map); else map.removeLayer(potentialLayer); };
   $('show-potential').addEventListener('change', togglePot);
   document.querySelector('#tabs button[data-tab="growth-panel"]').addEventListener('click', () => {

@@ -38,7 +38,20 @@ def load_town(code):
     town = m[m["geocodigo"] == str(code)].to_crs(METRIC)
     others = m[m["geocodigo"] != str(code)].to_crs(METRIC)
     others = others[others.intersects(town.union_all().buffer(2000))]
+    # Municipal polygons include bay water (Governador Celso Ramos holds 34 km² of the Baía Norte):
+    # cut out the ocean and the bays so only land is left.
+    sea = big_water(town.union_all().envelope.buffer(5000))
+    if not sea.is_empty:
+        town = town.assign(geometry=town.geometry.difference(sea))
+        others = others.assign(geometry=others.geometry.difference(sea))
     return town, others
+
+
+def big_water(area_metric):
+    """Ocean and bays (BC25 water bodies over 50 km²) inside an area, in metres."""
+    bounds = tuple(gpd.GeoSeries([area_metric], crs=METRIC).to_crs(WGS).total_bounds)
+    w = gpd.read_file(RAW / "bc25_sc_2020-10-01.gpkg", layer="hid_massa_dagua_a", bbox=bounds).to_crs(METRIC)
+    return unary_union(list(w.geometry[w.area > 50_000_000]))
 
 
 def coastline(town, others):
@@ -51,7 +64,11 @@ def coastline(town, others):
     box = t.envelope.buffer(5000)
     rest = box.difference(unary_union([t, others.union_all()]))
     parts = rest.geoms if hasattr(rest, "geoms") else [rest]
-    sea = unary_union([p for p in parts if p.area > 2_000_000])
+    sea = [p for p in parts if p.area > 2_000_000]
+    # Neighbouring municipal polygons can include bay water (Florianópolis covers part of the Baía Norte),
+    # so also take the large BC25 water bodies (ocean, bays) as sea. Without this the southern shore
+    # (Caieira do Norte, Praia do Antenor) was not seen as coast.
+    sea = unary_union(sea + [big_water(box)])
     coast = t.boundary.intersection(sea.buffer(50))
     return gpd.GeoSeries([coast], crs=METRIC)
 
@@ -93,7 +110,8 @@ def main(cfg_path="config/pilot.yaml"):
     town, others = load_town(code)
     coast = coastline(town, others)
     land = town.union_all()
-    strip = coast.buffer(hf["max_distance_to_sea_m"]).union_all().intersection(land)
+    reach = max(cfg["grid"].get("analysis_distance_m", 0), hf["max_distance_to_sea_m"])
+    strip = coast.buffer(reach).union_all().intersection(land)
 
     print("hexagons")
     strip_wgs = gpd.GeoSeries([strip], crs=METRIC).to_crs(WGS).iloc[0]
@@ -184,7 +202,7 @@ def main(cfg_path="config/pilot.yaml"):
 
     print("scores")
     S = pd.DataFrame(index=g.index)
-    S["elevation"] = clip01(g["elevation_m"] / hf["max_elevation_m"])
+    S["elevation"] = clip01(g["elevation_m"] / hf["max_elevation_m"])  # the site recomputes this when the elevation filter moves
     S["unbuilt"] = 1 - g["built_share"]
     S["electricity"] = clip01(1 - (g["dist_building_m"] - 100) / 400)          # proxy
     S["water"] = g["water_share"].fillna(0)
@@ -205,7 +223,7 @@ def main(cfg_path="config/pilot.yaml"):
         & g["elevation_m"].between(hf["min_elevation_m"], hf["max_elevation_m"])
         & (g["built_share"] <= hf["max_built_share"])
     )
-    g.loc[~g["passes"], "score"] = np.nan
+    # score is kept for every hexagon; `passes` holds the default filters and the site can change them
     out = g.to_crs(WGS)
     out.to_file(OUT / "grid.geojson", driver="GeoJSON")
     gpd.GeoSeries([coast.iloc[0]], crs=METRIC).to_crs(WGS).to_file(OUT / "coast.geojson", driver="GeoJSON")
